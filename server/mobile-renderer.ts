@@ -430,6 +430,70 @@ class ZeroPortPipeBrowser {
     return true;
   }
 
+  /**
+   * readyState === "complete" fires before SPA frameworks (React/Vite) paint:
+   * an empty <div id="root"> already counts as a body child. Instead, wait
+   * until the page shows real content (text or media) and its DOM signature
+   * (node count, text length, scroll height) has been stable for two polls,
+   * then let web fonts finish. Bounded so a busy page still renders.
+   */
+  private async waitForUrlRenderSettled(sessionId: string): Promise<void> {
+    const deadline = Date.now() + 6_000;
+    let lastSig = "";
+    let stablePolls = 0;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 120));
+      const res = await this.sendCdp(
+        "Runtime.evaluate",
+        {
+          expression: `(() => {
+            const b = document.body;
+            const textLen = b ? b.innerText.trim().length : 0;
+            const media = b ? b.querySelectorAll("img,canvas,svg,video").length : 0;
+            const nodes = document.getElementsByTagName("*").length;
+            const h = document.documentElement ? document.documentElement.scrollHeight : 0;
+            return {
+              state: document.readyState,
+              content: textLen > 0 || media > 0,
+              sig: nodes + ":" + textLen + ":" + h
+            };
+          })()`,
+          returnByValue: true,
+        },
+        sessionId,
+      ).catch(() => ({}) as Record<string, unknown>);
+      const val = (
+        res.result as
+          | { value?: { state?: string; content?: boolean; sig?: string } }
+          | undefined
+      )?.value;
+      if (!val || val.state !== "complete" || !val.content) {
+        stablePolls = 0;
+        lastSig = "";
+        continue;
+      }
+      if (val.sig === lastSig) {
+        stablePolls += 1;
+        if (stablePolls >= 2) break;
+      } else {
+        stablePolls = 0;
+        lastSig = val.sig ?? "";
+      }
+    }
+    await this.sendCdp(
+      "Runtime.evaluate",
+      {
+        expression: `Promise.race([
+          document.fonts ? document.fonts.ready.then(() => true) : Promise.resolve(true),
+          new Promise((r) => setTimeout(() => r(false), 800))
+        ])`,
+        awaitPromise: true,
+        returnByValue: true,
+      },
+      sessionId,
+    ).catch(() => {});
+  }
+
   public runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.mutex.then(fn, fn);
     this.mutex = next.then(
@@ -490,33 +554,7 @@ class ZeroPortPipeBrowser {
             );
           }
 
-          let completePolls = 0;
-          for (let attempt = 0; attempt < 35; attempt++) {
-            await new Promise((r) => setTimeout(r, 150));
-            const readyRes = await this.sendCdp(
-              "Runtime.evaluate",
-              {
-                expression: `(() => ({
-                  state: document.readyState,
-                  hasBody: Boolean(document.body && (document.body.innerText.trim().length > 0 || document.body.children.length > 0))
-                }))()`,
-                returnByValue: true,
-              },
-              sessionId,
-            ).catch(() => ({}) as Record<string, unknown>);
-            const val = (
-              readyRes.result as
-                | { value?: { state?: string; hasBody?: boolean } }
-                | undefined
-            )?.value;
-            if (val?.state === "complete") {
-              completePolls += 1;
-              if (val.hasBody || completePolls >= 8) {
-                await new Promise((r) => setTimeout(r, 250));
-                break;
-              }
-            }
-          }
+          await this.waitForUrlRenderSettled(sessionId);
         } else {
           let htmlToLoad = params.cleanChrome
             ? params.bundledHtml.replace(

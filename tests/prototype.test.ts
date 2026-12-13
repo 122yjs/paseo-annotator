@@ -1103,4 +1103,42 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
   }
 });
 
+test("waits for late SPA paint before capturing a URL snapshot", async (t) => {
+  if (!discoverHeadlessBrowserBinary()) {
+    t.skip("No local headless browser installed");
+    return;
+  }
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(
+      [
+        "<!doctype html><html><head><title>Late SPA</title></head><body>",
+        "<div id='root'></div>",
+        "<script>setTimeout(function(){document.getElementById('root').innerHTML=",
+        "\"<h1>Ready</h1><button id='late' data-part='Late button' style='width:160px;height:44px'>Go</button>\";},700);</script>",
+        "</body></html>",
+      ].join(""),
+    );
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("Expected TCP address");
+    const snap = await renderMobilePrototypeSnapshot({
+      resolvedPath: `http://127.0.0.1:${addr.port}/`,
+      sourceKind: "url",
+      viewportWidth: 390,
+      viewportHeight: 700,
+      cleanChrome: false,
+      resetSession: true,
+    });
+    assert.ok(
+      snap.hitBoxes.some((b) => b.part === "Late button"),
+      "first URL snapshot must include content painted after readyState=complete",
+    );
+  } finally {
+    disposeMobileRenderer();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+});
 // end of tests
