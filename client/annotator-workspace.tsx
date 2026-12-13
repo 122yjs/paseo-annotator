@@ -35,6 +35,19 @@ import {
   type LoadHtmlPrototypeOutput,
   type RenderMobilePrototypeOutput,
 } from "../shared/rpc";
+
+type RenderMobilePrototypeInput = {
+  resolvedPath: string;
+  viewportWidth: number;
+  viewportHeight?: number;
+  cleanChrome: boolean;
+  clickXPct?: number;
+  clickYPct?: number;
+  scrollDeltaY?: number;
+  scrollXPct?: number;
+  scrollYPct?: number;
+  resetSession?: boolean;
+};
 import { prototypeAnnotatorSettings } from "../shared/settings";
 import { saveHtmlStringToDevice } from "./encoding";
 import { useProtoI18n } from "./i18n";
@@ -259,6 +272,32 @@ export function PrototypeAnnotatorWorkspace({
     useState<RenderMobilePrototypeOutput | null>(null);
   const [mobileRendering, setMobileRendering] = useState(false);
   const [mobileInteracting, setMobileInteracting] = useState(false);
+  // Double-buffer: keep the previous frame painted underneath until the new
+  // JPEG has decoded, so Android never flashes an empty canvas between taps.
+  const [mobileBackdropUri, setMobileBackdropUri] = useState<string | null>(
+    null,
+  );
+  const mobileShotRef = useRef<RenderMobilePrototypeOutput | null>(null);
+  // Bumped whenever the prototype is (re)loaded so late results from a
+  // previous target are never painted over the new one.
+  const mobileGenRef = useRef(0);
+  const showMobileShot = (next: RenderMobilePrototypeOutput | null) => {
+    const prev = mobileShotRef.current;
+    mobileShotRef.current = next;
+    setMobileBackdropUri(
+      next && prev && prev.imageDataUri !== next.imageDataUri
+        ? prev.imageDataUri
+        : null,
+    );
+    setMobileShot(next);
+  };
+  // Interaction queue: taps/swipes made while a render is in flight are kept
+  // (latest tap wins, consecutive swipes are summed) instead of being dropped.
+  const interactionBusyRef = useRef(false);
+  const pendingInteractionRef = useRef<{
+    gen: number;
+    req: RenderMobilePrototypeInput;
+  } | null>(null);
   const [mobileCanvasWidth, setMobileCanvasWidth] = useState(0);
   const [mobileStageHeight, setMobileStageHeight] = useState(0);
   const stageSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
@@ -342,7 +381,9 @@ export function PrototypeAnnotatorWorkspace({
     setLoading(true);
     setError(null);
     setProto(null);
-    setMobileShot(null);
+    showMobileShot(null);
+    mobileGenRef.current += 1;
+    pendingInteractionRef.current = null;
 
     void (async () => {
       try {
@@ -404,7 +445,7 @@ export function PrototypeAnnotatorWorkspace({
               cleanChrome: true,
               resetSession: true,
             });
-            if (!cancelled) setMobileShot(snap);
+            if (!cancelled) showMobileShot(snap);
           } catch (renderErr) {
             if (!cancelled) {
               setError(
@@ -455,24 +496,7 @@ export function PrototypeAnnotatorWorkspace({
         w: targetMobileVpW,
         h: targetMobileVpH,
       };
-      let cancelled = false;
-      setMobileInteracting(true);
-      void renderMobilePrototype({
-        resolvedPath: proto.resolvedPath,
-        viewportWidth: targetMobileVpW,
-        viewportHeight: targetMobileVpH,
-        cleanChrome,
-      })
-        .then((snap) => {
-          if (!cancelled) setMobileShot(snap);
-        })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setMobileInteracting(false);
-        });
-      return () => {
-        cancelled = true;
-      };
+      void runMobileInteraction({});
     }
   }, [
     platform,
@@ -730,56 +754,96 @@ export function PrototypeAnnotatorWorkspace({
     mobileShot && mobileShot.docHeight <= targetMobileVpH + 16,
   );
 
+  const runMobileInteraction = async (action: {
+    clickXPct?: number;
+    clickYPct?: number;
+    scrollDeltaY?: number;
+    scrollXPct?: number;
+    scrollYPct?: number;
+  }) => {
+    if (!proto) return;
+    const request: RenderMobilePrototypeInput = {
+      resolvedPath: proto.resolvedPath,
+      viewportWidth: targetMobileVpW,
+      viewportHeight: targetMobileVpH,
+      cleanChrome,
+      ...action,
+    };
+
+    const gen = mobileGenRef.current;
+
+    if (interactionBusyRef.current) {
+      const queued = pendingInteractionRef.current;
+      if (
+        queued &&
+        queued.gen === gen &&
+        queued.req.scrollDeltaY !== undefined &&
+        request.scrollDeltaY !== undefined
+      ) {
+        pendingInteractionRef.current = {
+          gen,
+          req: {
+            ...request,
+            scrollDeltaY: queued.req.scrollDeltaY + request.scrollDeltaY,
+          },
+        };
+      } else {
+        pendingInteractionRef.current = { gen, req: request };
+      }
+      return;
+    }
+
+    interactionBusyRef.current = true;
+    setMobileInteracting(true);
+    let next: { gen: number; req: RenderMobilePrototypeInput } | null = {
+      gen,
+      req: request,
+    };
+    try {
+      while (next) {
+        const current: { gen: number; req: RenderMobilePrototypeInput } = next;
+        pendingInteractionRef.current = null;
+        try {
+          const updated = await renderMobilePrototype(current.req);
+          // Drop results that belong to a previously loaded prototype.
+          if (current.gen === mobileGenRef.current) {
+            showMobileShot(updated);
+          }
+        } catch (err) {
+          if (
+            current.req.clickXPct !== undefined &&
+            current.gen === mobileGenRef.current
+          ) {
+            toast.error(
+              t("studio.toastInteractFailed", {
+                error: err instanceof Error ? err.message : String(err),
+              }),
+            );
+          }
+          // Swipe / resize errors are transient; ignore them.
+        }
+        next = pendingInteractionRef.current;
+      }
+    } finally {
+      interactionBusyRef.current = false;
+      setMobileInteracting(false);
+    }
+  };
+
   const handleMobileSwipe = async (
     scrollDeltaY: number,
     scrollXPct: number,
     scrollYPct: number,
   ) => {
-    if (!proto || !mobileShot || mobileInteracting) return;
-    setMobileInteracting(true);
-    try {
-      const updated = await renderMobilePrototype({
-        resolvedPath: proto.resolvedPath,
-        viewportWidth: targetMobileVpW,
-        viewportHeight: targetMobileVpH,
-        cleanChrome,
-        scrollDeltaY,
-        scrollXPct,
-        scrollYPct,
-      });
-      setMobileShot(updated);
-    } catch {
-      // Ignore transient swipe errors
-    } finally {
-      setMobileInteracting(false);
-    }
+    if (!proto || !mobileShot) return;
+    await runMobileInteraction({ scrollDeltaY, scrollXPct, scrollYPct });
   };
 
   const handleMobileTapAt = async (canvasXPct: number, canvasYPct: number) => {
     if (!proto || !mobileShot) return;
 
     if (mode === "interact") {
-      if (mobileInteracting) return;
-      setMobileInteracting(true);
-      try {
-        const updated = await renderMobilePrototype({
-          resolvedPath: proto.resolvedPath,
-          viewportWidth: targetMobileVpW,
-          viewportHeight: targetMobileVpH,
-          cleanChrome,
-          clickXPct: canvasXPct,
-          clickYPct: canvasYPct,
-        });
-        setMobileShot(updated);
-      } catch (err) {
-        toast.error(
-          t("studio.toastInteractFailed", {
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      } finally {
-        setMobileInteracting(false);
-      }
+      await runMobileInteraction({ clickXPct: canvasXPct, clickYPct: canvasYPct });
       return;
     }
 
@@ -1655,9 +1719,25 @@ export function PrototypeAnnotatorWorkspace({
                     backgroundColor: "#FFFFFF",
                   }}
                 >
+                  {mobileBackdropUri ? (
+                    <Image
+                      source={{ uri: mobileBackdropUri }}
+                      resizeMode="stretch"
+                      fadeDuration={0}
+                      style={{
+                        position: "absolute",
+                        left: 0,
+                        top: 0,
+                        width: effectiveMobileW,
+                        height: effectiveMobileH,
+                      }}
+                    />
+                  ) : null}
                   <Image
                     source={{ uri: mobileShot.imageDataUri }}
                     resizeMode="stretch"
+                    fadeDuration={0}
+                    onLoad={() => setMobileBackdropUri(null)}
                     style={{
                       width: effectiveMobileW,
                       height: effectiveMobileH,
