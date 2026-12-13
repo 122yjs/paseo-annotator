@@ -5,8 +5,8 @@
     "screenTitleWithFile": "프로토타입 · {{name}}",
     "cmdAgent": "HTML 프로토타입 스튜디오 열기…",
     "cmdGlobal": "HTML 프로토타입 스튜디오…",
-    "slashDesc": "인터랙티브 HTML 프로토타입을 열고 핀·영역 주석을 남깁니다",
-    "slashHint": "[원격 .html 경로 또는 file:// URL]",
+    "slashDesc": "인터랙티브 HTML 프로토타입이나 로컬/공개 URL을 열고 핀·영역 주석을 남깁니다",
+    "slashHint": "[.html 경로, file:// 또는 http(s):// 주소]",
     "settingsTitle": "환경설정"
   },
   "settings": {
@@ -43,8 +43,8 @@
   },
   "empty": {
     "title": "HTML 프로토타입 스튜디오",
-    "subtitle": "대화에서 .html 프로토타입 카드를 눌러 바로 열거나 아래에 호스트 경로를 붙여넣으세요 (로컬 HTTP 포트 불필요).",
-    "placeholder": "/path/to/prototype.html",
+    "subtitle": "대화에서 .html 프로토타입 카드를 눌러 바로 열거나 아래에 .html 경로 또는 http(s):// 주소를 붙여넣으세요.",
+    "placeholder": "/path/to/prototype.html 또는 http://127.0.0.1:5173",
     "open": "열기"
   },
   "card": {
@@ -86,6 +86,7 @@
     "cleanChromeA11y": "기존 프로토타입 툴바 및 사이드바 숨기기",
     "copyMd": "Markdown 복사",
     "downloadHtml": "HTML 다운로드 ({{size}})",
+    "refreshSnapshot": "스냅샷 새로고침",
     "drawer": "주석 서랍",
     "sending": "전송 중",
     "sendShort": "전송",
@@ -93,7 +94,7 @@
     "approveShort": "승인",
     "approveBtn": "승인",
     "saveOnly": "저장",
-    "pathPlaceholder": "호스트 .html 경로 또는 file:// 링크 입력…",
+    "pathPlaceholder": ".html 경로, file:// 또는 http(s):// 주소 입력…",
     "switchPath": "전환",
     "targetSession": "대상 세션:",
     "loadingMobile": "고해상도 스냅샷과 인터랙티브 히트박스를 렌더링하는 중…",

@@ -78,6 +78,7 @@ export default function contribute(server: PluginServerContext) {
   server.handle(renderMobilePrototypeRpc, async (input) => {
     return renderMobilePrototypeSnapshot({
       resolvedPath: input.resolvedPath,
+      sourceKind: input.sourceKind,
       viewportWidth: input.viewportWidth,
       viewportHeight: input.viewportHeight,
       cleanChrome: input.cleanChrome,

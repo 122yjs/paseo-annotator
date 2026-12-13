@@ -4,7 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import type { DomHitBox, RenderMobilePrototypeOutput } from "../shared/rpc";
-import { getCachedBundledPrototype } from "./prototype-service";
+import {
+  getCachedBundledPrototype,
+  resolvePrototypeTarget,
+} from "./prototype-service";
 
 const CLEAN_CHROME_CSS = `
   .topbar:has(#toggleAnnotateBtn),
@@ -405,6 +408,7 @@ class ZeroPortPipeBrowser {
 
   public async renderOrInteract(params: {
     resolvedPath: string;
+    sourceKind: "file" | "url";
     bundledHtml: string;
     modifiedAt: string;
     viewportWidth: number;
@@ -423,7 +427,7 @@ class ZeroPortPipeBrowser {
         480,
         Math.min(2400, Math.round(params.viewportHeight || 520)),
       );
-      const key = `${params.resolvedPath}|${params.modifiedAt}|${params.viewportWidth}x${targetVpH}|${params.cleanChrome ? "clean" : "raw"}`;
+      const key = `${params.sourceKind}|${params.resolvedPath}|${params.modifiedAt}|${params.viewportWidth}x${targetVpH}|${params.cleanChrome ? "clean" : "raw"}`;
 
       const needsReload =
         params.resetSession ||
@@ -442,31 +446,76 @@ class ZeroPortPipeBrowser {
           sessionId,
         );
 
-        let htmlToLoad = params.cleanChrome
-          ? params.bundledHtml.replace(
-              /<\/head>/i,
-              `<style>${CLEAN_CHROME_CSS}</style></head>`,
-            )
-          : params.bundledHtml;
-        if (
-          params.viewportWidth <= 540 &&
-          !/<meta\b[^>]*name=["']viewport["']/i.test(htmlToLoad)
-        ) {
-          htmlToLoad = /<head\b[^>]*>/i.test(htmlToLoad)
-            ? htmlToLoad.replace(
-                /<head\b[^>]*>/i,
-                (m) =>
-                  `${m}<meta name="viewport" content="width=device-width, initial-scale=1">`,
+        if (params.sourceKind === "url") {
+          const navRes = await this.sendCdp(
+            "Page.navigate",
+            { url: params.resolvedPath },
+            sessionId,
+            20_000,
+          );
+          const errorText =
+            typeof navRes.errorText === "string" ? navRes.errorText : "";
+          if (errorText) {
+            throw new Error(
+              `Failed to load URL ${params.resolvedPath}: ${errorText}`,
+            );
+          }
+
+          let completePolls = 0;
+          for (let attempt = 0; attempt < 35; attempt++) {
+            await new Promise((r) => setTimeout(r, 150));
+            const readyRes = await this.sendCdp(
+              "Runtime.evaluate",
+              {
+                expression: `(() => ({
+                  state: document.readyState,
+                  hasBody: Boolean(document.body && (document.body.innerText.trim().length > 0 || document.body.children.length > 0))
+                }))()`,
+                returnByValue: true,
+              },
+              sessionId,
+            ).catch(() => ({}) as Record<string, unknown>);
+            const val = (
+              readyRes.result as
+                | { value?: { state?: string; hasBody?: boolean } }
+                | undefined
+            )?.value;
+            if (val?.state === "complete") {
+              completePolls += 1;
+              if (val.hasBody || completePolls >= 8) {
+                await new Promise((r) => setTimeout(r, 250));
+                break;
+              }
+            }
+          }
+        } else {
+          let htmlToLoad = params.cleanChrome
+            ? params.bundledHtml.replace(
+                /<\/head>/i,
+                `<style>${CLEAN_CHROME_CSS}</style></head>`,
               )
-            : `<meta name="viewport" content="width=device-width, initial-scale=1">${htmlToLoad}`;
+            : params.bundledHtml;
+          if (
+            params.viewportWidth <= 540 &&
+            !/<meta\b[^>]*name=["']viewport["']/i.test(htmlToLoad)
+          ) {
+            htmlToLoad = /<head\b[^>]*>/i.test(htmlToLoad)
+              ? htmlToLoad.replace(
+                  /<head\b[^>]*>/i,
+                  (m) =>
+                    `${m}<meta name="viewport" content="width=device-width, initial-scale=1">`,
+                )
+              : `<meta name="viewport" content="width=device-width, initial-scale=1">${htmlToLoad}`;
+          }
+
+          await this.sendCdp(
+            "Page.setDocumentContent",
+            { frameId, html: htmlToLoad },
+            sessionId,
+          );
+          await new Promise((r) => setTimeout(r, 95));
         }
 
-        await this.sendCdp(
-          "Page.setDocumentContent",
-          { frameId, html: htmlToLoad },
-          sessionId,
-        );
-        await new Promise((r) => setTimeout(r, 95));
         if (this.pageSession) {
           this.pageSession.loadedKey = key;
           this.pageSession.docWidth = params.viewportWidth;
@@ -775,6 +824,7 @@ export function disposeMobileRenderer(): void {
 
 export async function renderMobilePrototypeSnapshot(params: {
   resolvedPath: string;
+  sourceKind?: "file" | "url";
   viewportWidth: number;
   viewportHeight?: number;
   cleanChrome: boolean;
@@ -785,10 +835,34 @@ export async function renderMobilePrototypeSnapshot(params: {
   scrollYPct?: number;
   resetSession?: boolean;
 }): Promise<RenderMobilePrototypeOutput> {
+  const target =
+    params.sourceKind === "url"
+      ? { kind: "url" as const, target: params.resolvedPath }
+      : resolvePrototypeTarget(params.resolvedPath, null);
+
+  if (target.kind === "url") {
+    return singletonRenderer.renderOrInteract({
+      resolvedPath: target.target,
+      sourceKind: "url",
+      bundledHtml: "",
+      modifiedAt: "url",
+      viewportWidth: params.viewportWidth,
+      viewportHeight: params.viewportHeight ?? 520,
+      cleanChrome: params.cleanChrome,
+      clickXPct: params.clickXPct,
+      clickYPct: params.clickYPct,
+      scrollDeltaY: params.scrollDeltaY,
+      scrollXPct: params.scrollXPct,
+      scrollYPct: params.scrollYPct,
+      resetSession: params.resetSession,
+    });
+  }
+
   const { canonicalPath, bundledHtml, byteSize, mtimeMs } =
-    await getCachedBundledPrototype(params.resolvedPath, null);
+    await getCachedBundledPrototype(target.target, null);
   return singletonRenderer.renderOrInteract({
     resolvedPath: canonicalPath,
+    sourceKind: "file",
     bundledHtml,
     modifiedAt: `${byteSize}-${mtimeMs}`,
     viewportWidth: params.viewportWidth,

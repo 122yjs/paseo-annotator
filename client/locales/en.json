@@ -5,8 +5,8 @@
     "screenTitleWithFile": "Prototype · {{name}}",
     "cmdAgent": "Open HTML Prototype Studio…",
     "cmdGlobal": "HTML Prototype Studio…",
-    "slashDesc": "Open an interactive HTML prototype with pin and box annotations",
-    "slashHint": "[remote .html path or file:// URL]",
+    "slashDesc": "Open an interactive HTML prototype or live URL with pin and box annotations",
+    "slashHint": "[.html path, file://, or http(s):// URL]",
     "settingsTitle": "Preferences"
   },
   "settings": {
@@ -43,8 +43,8 @@
   },
   "empty": {
     "title": "HTML Prototype Studio",
-    "subtitle": "Click any .html prototype card in chat to open it directly, or paste a host path below (zero local HTTP port required).",
-    "placeholder": "/path/to/prototype.html",
+    "subtitle": "Click any .html prototype card in chat to open it directly, or paste a host .html path or http(s) URL below.",
+    "placeholder": "/path/to/prototype.html or http://127.0.0.1:5173",
     "open": "Open"
   },
   "card": {
@@ -86,6 +86,7 @@
     "cleanChromeA11y": "Hide legacy prototype toolbars and sidebars",
     "copyMd": "Copy Markdown",
     "downloadHtml": "Download HTML ({{size}})",
+    "refreshSnapshot": "Refresh snapshot",
     "drawer": "Annotations drawer",
     "sending": "Sending",
     "sendShort": "Send",
@@ -93,7 +94,7 @@
     "approveShort": "Approve",
     "approveBtn": "Approve",
     "saveOnly": "Save",
-    "pathPlaceholder": "Enter host .html path or file:// link…",
+    "pathPlaceholder": "Enter .html path, file://, or http(s):// URL…",
     "switchPath": "Switch",
     "targetSession": "Target session:",
     "loadingMobile": "Rendering Retina snapshot and interactive hitboxes…",

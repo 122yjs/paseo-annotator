@@ -32,6 +32,7 @@ export const loadHtmlPrototypeInputSchema = z.object({
 });
 
 export const loadHtmlPrototypeOutputSchema = z.object({
+  sourceKind: z.enum(["file", "url"]).default("file"),
   resolvedPath: z.string(),
   fileName: z.string(),
   title: z.string(),
@@ -119,6 +120,7 @@ export async function assembleFullPrototypeHtml(
 
 export const renderMobilePrototypeInputSchema = z.object({
   resolvedPath: z.string().min(1).max(4096),
+  sourceKind: z.enum(["file", "url"]).optional(),
   viewportWidth: z.number().int().min(320).max(1440).default(414),
   viewportHeight: z.number().int().min(480).max(2400).default(844),
   cleanChrome: z.boolean().default(true),

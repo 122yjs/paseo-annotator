@@ -35,7 +35,83 @@ export const extractedHtmlTargetSchema = z.object({
 
 export type ExtractedHtmlTarget = z.infer<typeof extractedHtmlTargetSchema>;
 
+export function isHttpPrototypeTarget(rawInput: string): boolean {
+  return /^https?:\/\//i.test(rawInput.trim());
+}
+
+function isDisallowedPrototypeHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "metadata" ||
+    host === "metadata.google.internal"
+  ) {
+    return true;
+  }
+  if (host.startsWith("169.254.") || host.startsWith("fe80:")) {
+    return true;
+  }
+  return false;
+}
+
+export function normalizePrototypeUrl(rawInput: string): string | null {
+  const trimmed = rawInput.trim().replace(/^<|>$/g, "");
+  if (!trimmed || trimmed.includes("\0") || /\s/.test(trimmed)) return null;
+
+  let candidate = trimmed;
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(candidate)) {
+    const isBareLoopbackOrIpPort =
+      /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?(?:[/?#].*)?$/i.test(
+        candidate,
+      ) || /^\d{1,3}(?:\.\d{1,3}){3}:\d{1,5}(?:[/?#].*)?$/.test(candidate);
+    if (!isBareLoopbackOrIpPort) return null;
+    candidate = `http://${candidate}`;
+  }
+
+  try {
+    const parsed = new URL(candidate);
+    const proto = parsed.protocol.toLowerCase();
+    if (proto !== "http:" && proto !== "https:") return null;
+    if (isDisallowedPrototypeHostname(parsed.hostname)) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function extractPrototypeDisplayName(target: string): string {
+  const normalizedUrl = normalizePrototypeUrl(target);
+  if (normalizedUrl) {
+    try {
+      const parsed = new URL(normalizedUrl);
+      const pathPart =
+        parsed.pathname && parsed.pathname !== "/"
+          ? parsed.pathname.replace(/\/+$/, "")
+          : "";
+      const full = `${parsed.host}${pathPart}`;
+      return full.length > 64 ? `${full.slice(0, 61)}…` : full;
+    } catch {
+      // fall through
+    }
+  }
+  return extractFileName(target);
+}
+
 export function extractFileName(pathLike: string): string {
+  if (/^https?:\/\//i.test(pathLike.trim())) {
+    try {
+      const parsed = new URL(pathLike.trim());
+      const pathPart =
+        parsed.pathname && parsed.pathname !== "/"
+          ? parsed.pathname.replace(/\/+$/, "")
+          : "";
+      return `${parsed.host}${pathPart}`;
+    } catch {
+      // fall through
+    }
+  }
   const cleaned = pathLike.replace(/\\/g, "/").replace(/\/+$/, "");
   const idx = cleaned.lastIndexOf("/");
   return idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
@@ -331,6 +407,7 @@ export function formatAnnotationsMarkdown(params: {
   const ko = resolvedLocale === "ko";
   const trimmedOverall = overallNote?.trim() ?? "";
   const safeFileAttr = escapeXmlAttr(fileName);
+  const isUrlTarget = isHttpPrototypeTarget(resolvedPath);
 
   if (pins.length === 0 && (approvedAsIs || !trimmedOverall)) {
     const openTag = `<prototype-feedback version="1" status="approved" file="${safeFileAttr}" count="0">`;
@@ -338,7 +415,7 @@ export function formatAnnotationsMarkdown(params: {
       const header = [
         openTag,
         `### ✅ HTML 原型确认通过：\`${fileName}\``,
-        `- 原型文件：\`${resolvedPath}\``,
+        `- ${isUrlTarget ? "目标网址" : "原型文件"}：\`${resolvedPath}\``,
         ...(savedMarkdownPath ? [`- 批注存档：\`${savedMarkdownPath}\``] : []),
         "",
         trimmedOverall
@@ -352,7 +429,7 @@ export function formatAnnotationsMarkdown(params: {
       const header = [
         openTag,
         `### ✅ HTML 프로토타입 승인됨: \`${fileName}\``,
-        `- 프로토타입 파일: \`${resolvedPath}\``,
+        `- ${isUrlTarget ? "대상 URL" : "프로토타입 파일"}: \`${resolvedPath}\``,
         ...(savedMarkdownPath ? [`- 저장된 피드백: \`${savedMarkdownPath}\``] : []),
         "",
         trimmedOverall
@@ -365,7 +442,7 @@ export function formatAnnotationsMarkdown(params: {
     const header = [
       openTag,
       `### ✅ HTML Prototype Approved: \`${fileName}\``,
-      `- Prototype file: \`${resolvedPath}\``,
+      `- ${isUrlTarget ? "Target URL" : "Prototype file"}: \`${resolvedPath}\``,
       ...(savedMarkdownPath ? [`- Saved feedback: \`${savedMarkdownPath}\``] : []),
       "",
       trimmedOverall
@@ -387,7 +464,7 @@ export function formatAnnotationsMarkdown(params: {
     const lines: string[] = [
       openTag,
       `### 📌 HTML 原型视觉批注反馈：\`${fileName}\``,
-      `- 原型文件：\`${resolvedPath}\``,
+      `- ${isUrlTarget ? "目标网址" : "原型文件"}：\`${resolvedPath}\``,
       ...(savedMarkdownPath ? [`- 批注存档：\`${savedMarkdownPath}\``] : []),
       `- 标注数量：共 **${pins.length}** 处${screenSummary}`,
       "",
@@ -435,7 +512,7 @@ export function formatAnnotationsMarkdown(params: {
     const lines: string[] = [
       openTag,
       `### 📌 HTML 프로토타입 주석 피드백: \`${fileName}\``,
-      `- 프로토타입 파일: \`${resolvedPath}\``,
+      `- ${isUrlTarget ? "대상 URL" : "프로토타입 파일"}: \`${resolvedPath}\``,
       ...(savedMarkdownPath ? [`- 저장된 피드백: \`${savedMarkdownPath}\``] : []),
       `- 주석 수: **${pins.length}**건${screenSummaryKo}`,
       "",
@@ -483,7 +560,7 @@ export function formatAnnotationsMarkdown(params: {
   const lines: string[] = [
     openTag,
     `### 📌 HTML Prototype Annotations: \`${fileName}\``,
-    `- Prototype file: \`${resolvedPath}\``,
+    `- ${isUrlTarget ? "Target URL" : "Prototype file"}: \`${resolvedPath}\``,
     ...(savedMarkdownPath ? [`- Saved feedback: \`${savedMarkdownPath}\``] : []),
     `- Annotations: **${pins.length}**${screenSummaryEn}`,
     "",
@@ -611,7 +688,7 @@ export function parsePrototypeFeedbackMessage(
     if (!line || line.startsWith("### ")) continue;
 
     const protoPathMatch =
-      /^-\s*(?:原型文件|Prototype file|프로토타입 파일)[：:]\s*`([^`]+)`/.exec(
+      /^-\s*(?:原型文件|Prototype file|프로토타입 파일|目标网址|Target URL|대상 URL)[：:]\s*`([^`]+)`/.exec(
         line,
       );
     if (protoPathMatch?.[1]) {

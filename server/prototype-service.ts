@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import {
@@ -15,11 +16,13 @@ type PaseoApi = PluginHandlerContext["paseo"];
 import {
   annotationPinSchema,
   extractFileName,
+  extractPrototypeDisplayName,
   extractSemanticTargetsFromHtml,
   formatAnnotationsMarkdown,
   formatByteSize,
   isHtmlFilePath,
   normalizeHtmlLinkToPath,
+  normalizePrototypeUrl,
   type AnnotationPin,
 } from "../shared/annotations";
 import {
@@ -113,10 +116,21 @@ export function resolvePrototypePath(
 
   if (!isHtmlFilePath(resolved)) {
     throw new Error(
-      `Only .html or .htm prototype files are supported (got: ${extractFileName(resolved)}).`,
+      `Only .html/.htm prototype files or http(s) URLs are supported (got: ${extractFileName(resolved)}).`,
     );
   }
   return resolved;
+}
+
+export function resolvePrototypeTarget(
+  rawInput: string,
+  cwd?: string | null,
+): { kind: "file" | "url"; target: string } {
+  const url = normalizePrototypeUrl(rawInput);
+  if (url) {
+    return { kind: "url", target: url };
+  }
+  return { kind: "file", target: resolvePrototypePath(rawInput, cwd) };
 }
 
 function isLocalRelativeAssetRef(ref: string): boolean {
@@ -230,6 +244,27 @@ export function getAnnotationSidecarPaths(resolvedHtmlPath: string): {
   jsonPath: string;
   markdownPath: string;
 } {
+  if (/^https?:\/\//i.test(resolvedHtmlPath.trim())) {
+    const paseoHome =
+      process.env.PASEO_HOME?.trim() || join(homedir(), ".paseo");
+    const dir = join(paseoHome, "html-prototype-annotator", "url-annotations");
+    const display = extractPrototypeDisplayName(resolvedHtmlPath);
+    const slug =
+      display
+        .replace(/[^a-zA-Z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48) || "page";
+    const hash = createHash("sha256")
+      .update(resolvedHtmlPath)
+      .digest("hex")
+      .slice(0, 10);
+    const stem = `${slug}-${hash}`;
+    return {
+      dir,
+      jsonPath: join(dir, `${stem}.annotations.json`),
+      markdownPath: join(dir, `${stem}.annotations.md`),
+    };
+  }
   const dir = join(dirname(resolvedHtmlPath), ".annotations");
   const stem = basename(resolvedHtmlPath, extname(resolvedHtmlPath));
   return {
@@ -330,6 +365,54 @@ export async function loadHtmlPrototype(params: {
   omitHtml?: boolean;
   maxInlineChars?: number;
 }): Promise<LoadHtmlPrototypeOutput> {
+  const target = resolvePrototypeTarget(params.rawPath, params.cwd);
+
+  const readSavedSidecar = async (resolvedTarget: string) => {
+    let savedPins: AnnotationPin[] = [];
+    let savedOverallNote = "";
+    const sidecar = getAnnotationSidecarPaths(resolvedTarget);
+    try {
+      const rawSaved = JSON.parse(await readFile(sidecar.jsonPath, "utf8")) as {
+        pins?: unknown[];
+        overallNote?: unknown;
+      };
+      if (Array.isArray(rawSaved.pins)) {
+        savedPins = rawSaved.pins
+          .map((p) => annotationPinSchema.safeParse(p))
+          .filter((r): r is { success: true; data: AnnotationPin } => r.success)
+          .map((r) => r.data);
+      }
+      if (typeof rawSaved.overallNote === "string") {
+        savedOverallNote = rawSaved.overallNote;
+      }
+    } catch {
+      // No saved draft yet
+    }
+    return { savedPins, savedOverallNote };
+  };
+
+  if (target.kind === "url") {
+    const displayName = extractPrototypeDisplayName(target.target);
+    const { savedPins, savedOverallNote } = await readSavedSidecar(
+      target.target,
+    );
+    return {
+      sourceKind: "url",
+      resolvedPath: target.target,
+      fileName: displayName,
+      title: displayName,
+      byteSize: 0,
+      modifiedAt: "url-live",
+      bundledHtml: "",
+      totalHtmlChars: 0,
+      htmlComplete: true,
+      semanticScreens: [],
+      semanticParts: [],
+      savedPins,
+      savedOverallNote,
+    };
+  }
+
   const {
     canonicalPath,
     fileName,
@@ -337,30 +420,10 @@ export async function loadHtmlPrototype(params: {
     bundledHtml,
     byteSize,
     modifiedAt,
-  } = await getCachedBundledPrototype(params.rawPath, params.cwd);
+  } = await getCachedBundledPrototype(target.target, params.cwd);
 
   const semantics = extractSemanticTargetsFromHtml(rawHtml);
-
-  let savedPins: AnnotationPin[] = [];
-  let savedOverallNote = "";
-  const sidecar = getAnnotationSidecarPaths(canonicalPath);
-  try {
-    const rawSaved = JSON.parse(await readFile(sidecar.jsonPath, "utf8")) as {
-      pins?: unknown[];
-      overallNote?: unknown;
-    };
-    if (Array.isArray(rawSaved.pins)) {
-      savedPins = rawSaved.pins
-        .map((p) => annotationPinSchema.safeParse(p))
-        .filter((r): r is { success: true; data: AnnotationPin } => r.success)
-        .map((r) => r.data);
-    }
-    if (typeof rawSaved.overallNote === "string") {
-      savedOverallNote = rawSaved.overallNote;
-    }
-  } catch {
-    // No saved draft yet
-  }
+  const { savedPins, savedOverallNote } = await readSavedSidecar(canonicalPath);
 
   const totalHtmlChars = bundledHtml.length;
   let inlineSlice = bundledHtml;
@@ -378,6 +441,7 @@ export async function loadHtmlPrototype(params: {
   }
 
   return {
+    sourceKind: "file",
     resolvedPath: canonicalPath,
     fileName,
     title: semantics.title || fileName,
@@ -398,6 +462,14 @@ export async function readPrototypeHtmlChunk(params: {
   offset: number;
   maxChars?: number;
 }): Promise<ReadPrototypeHtmlChunkOutput> {
+  if (resolvePrototypeTarget(params.resolvedPath, null).kind === "url") {
+    return {
+      chunk: "",
+      nextOffset: 0,
+      totalChars: 0,
+      eof: true,
+    };
+  }
   const { bundledHtml } = await getCachedBundledPrototype(
     params.resolvedPath,
     null,
@@ -428,7 +500,7 @@ export async function submitPrototypeAnnotations(params: {
   locale?: string | null;
   paseo: PaseoApi;
 }): Promise<SubmitPrototypeAnnotationsOutput> {
-  const canonicalPath = resolvePrototypePath(params.resolvedPath, null);
+  const canonicalPath = resolvePrototypeTarget(params.resolvedPath, null).target;
   const sidecar = getAnnotationSidecarPaths(canonicalPath);
   await mkdir(sidecar.dir, { recursive: true });
 

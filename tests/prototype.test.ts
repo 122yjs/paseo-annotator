@@ -8,6 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -18,6 +19,7 @@ import {
   extractHtmlPrototypeTargets,
   extractSemanticTargetsFromHtml,
   formatAnnotationsMarkdown,
+  normalizePrototypeUrl,
   parsePrototypeFeedbackMessage,
 } from "../shared/annotations";
 import {
@@ -889,5 +891,139 @@ test("supports Korean (ko) locale keys, web instrumentation copy, and feedback m
   assert.equal(parsedApproved.status, "approved");
   assert.equal(parsedApproved.items.length, 0);
   assert.equal(parsedApproved.overallNote, undefined);
+});
+
+test("supports http(s) URL normalization, sidecar persistence, and live headless snapshot interaction while keeping file mode intact", async () => {
+  assert.equal(
+    normalizePrototypeUrl("127.0.0.1:52761"),
+    "http://127.0.0.1:52761/",
+  );
+  assert.equal(
+    normalizePrototypeUrl("localhost:3000/world?round=2"),
+    "http://localhost:3000/world?round=2",
+  );
+  assert.equal(
+    normalizePrototypeUrl("https://example.com/preview"),
+    "https://example.com/preview",
+  );
+  assert.equal(normalizePrototypeUrl("http://169.254.169.254/latest/meta-data"), null);
+  assert.equal(normalizePrototypeUrl("http://0.0.0.0:3000"), null);
+  assert.equal(normalizePrototypeUrl("/tmp/local.html"), null);
+
+  const prevPaseoHome = process.env.PASEO_HOME;
+  const fakePaseoHome = mkdtempSync(join(tmpdir(), "html-proto-paseo-home-"));
+  process.env.PASEO_HOME = fakePaseoHome;
+
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end([
+      "<!doctype html><html><head><title>Live Trade App</title></head>",
+      "<body style='margin:0;padding:16px;font-family:sans-serif'>",
+      "<div data-screen='시장'>",
+      "<h1 id='heading'>초기 화면</h1>",
+      "<button id='goBtn' data-part='다음 단계 버튼' style='width:200px;height:48px' onclick=\"document.getElementById('heading').textContent='전환 완료'\">다음 단계</button>",
+      "</div></body></html>",
+    ].join(""));
+  });
+
+  await new Promise<void>((resolveListen) => {
+    server.listen(0, "127.0.0.1", () => resolveListen());
+  });
+
+  try {
+    const addr = server.address();
+    if (!addr || typeof addr === "string") {
+      throw new Error("Expected TCP server address");
+    }
+    const bareTarget = `127.0.0.1:${addr.port}`;
+    const loaded = await loadHtmlPrototype({ rawPath: bareTarget });
+    assert.equal(loaded.sourceKind, "url");
+    assert.equal(loaded.resolvedPath, `http://127.0.0.1:${addr.port}/`);
+    assert.equal(loaded.fileName, `127.0.0.1:${addr.port}`);
+    assert.equal(loaded.bundledHtml, "");
+
+    const fakeSent: Array<{ agentId: string; text: string }> = [];
+    const fakePaseo = {
+      agents: {
+        ref(agentId: string) {
+          return {
+            async send(text: string) {
+              fakeSent.push({ agentId, text });
+              return {};
+            },
+          };
+        },
+      },
+    } as unknown as PaseoApi;
+
+    const submitted = await submitPrototypeAnnotations({
+      resolvedPath: loaded.resolvedPath,
+      fileName: loaded.fileName,
+      agentId: "agent-url-1",
+      pins: [
+        {
+          id: "u1",
+          kind: "pin",
+          screen: "시장",
+          part: "다음 단계 버튼",
+          selector: "button#goBtn",
+          xPct: 30,
+          yPct: 40,
+          note: "버튼 색상 강조",
+        },
+      ],
+      overallNote: "실서버 기준 확인 완료",
+      sendToAgent: true,
+      locale: "ko",
+      paseo: fakePaseo,
+    });
+
+    assert.equal(submitted.sentToAgent, true);
+    assert.equal(fakeSent.length, 1);
+    assert.match(submitted.markdown, /- 대상 URL: `http:\/\/127\.0\.0\.1:/);
+    assert.equal(submitted.savedJsonPath.startsWith(fakePaseoHome), true);
+
+    const parsed = parsePrototypeFeedbackMessage(submitted.markdown);
+    assert.ok(parsed);
+    assert.equal(parsed?.prototypePath, `http://127.0.0.1:${addr.port}/`);
+
+    const reloaded = await loadHtmlPrototype({ rawPath: bareTarget });
+    assert.equal(reloaded.savedPins.length, 1);
+    assert.equal(reloaded.savedOverallNote, "실서버 기준 확인 완료");
+
+    if (discoverHeadlessBrowserBinary()) {
+      const snap1 = await renderMobilePrototypeSnapshot({
+        resolvedPath: loaded.resolvedPath,
+        sourceKind: "url",
+        viewportWidth: 414,
+        viewportHeight: 600,
+        cleanChrome: false,
+        resetSession: true,
+      });
+      assert.equal(snap1.imageDataUri.startsWith("data:image/jpeg;base64,"), true);
+      assert.equal(snap1.pageTitle, "Live Trade App");
+      const btnBox = snap1.hitBoxes.find((b) => b.selector === "button#goBtn");
+      assert.ok(btnBox, "Expected hitBox for button#goBtn");
+      if (!btnBox) throw new Error("Expected hitBox for button#goBtn");
+
+      const snap2 = await renderMobilePrototypeSnapshot({
+        resolvedPath: loaded.resolvedPath,
+        sourceKind: "url",
+        viewportWidth: 414,
+        viewportHeight: 600,
+        cleanChrome: false,
+        clickXPct: btnBox.xPct + btnBox.wPct / 2,
+        clickYPct: btnBox.yPct + btnBox.hPct / 2,
+      });
+      assert.equal(snap2.imageDataUri.startsWith("data:image/jpeg;base64,"), true);
+      assert.notEqual(snap2.imageDataUri, snap1.imageDataUri);
+    }
+  } finally {
+    disposeMobileRenderer();
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    rmSync(fakePaseoHome, { recursive: true, force: true });
+    if (prevPaseoHome === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = prevPaseoHome;
+  }
 });
 // end of tests

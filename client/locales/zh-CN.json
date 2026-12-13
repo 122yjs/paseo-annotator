@@ -5,8 +5,8 @@
     "screenTitleWithFile": "原型审稿 · {{name}}",
     "cmdAgent": "打开 HTML 原型审稿台…",
     "cmdGlobal": "HTML 原型审稿台…",
-    "slashDesc": "零端口打开 HTML 交互原型并进行点按/框选图钉批注，一键打回当前会话",
-    "slashHint": "[远端 .html 原型路径或 file:// 链接]",
+    "slashDesc": "零端口打开 HTML 交互原型或本地/公开网址并进行点按/框选图钉批注，一键打回当前会话",
+    "slashHint": "[.html 路径、file:// 或 http(s):// 网址]",
     "settingsTitle": "偏好设置"
   },
   "settings": {
@@ -43,8 +43,8 @@
   },
   "empty": {
     "title": "HTML 交互原型审稿台",
-    "subtitle": "在对话中直接点击 .html 原型卡片即可全屏打开，或在下方粘贴任意远端原型路径（全程零端口加密直连）。",
-    "placeholder": "/path/to/prototype.html",
+    "subtitle": "在对话中直接点击 .html 原型卡片即可全屏打开，或在下方粘贴远端 .html 路径或 http(s):// 网址。",
+    "placeholder": "/path/to/prototype.html 或 http://127.0.0.1:5173",
     "open": "打开"
   },
   "card": {
@@ -86,6 +86,7 @@
     "cleanChromeA11y": "自动隐藏旧版原型内置顶栏与侧栏",
     "copyMd": "复制 Markdown",
     "downloadHtml": "下载 HTML ({{size}})",
+    "refreshSnapshot": "刷新快照",
     "drawer": "批注抽屉",
     "sending": "发送",
     "sendShort": "发回",
@@ -93,7 +94,7 @@
     "approveShort": "定稿",
     "approveBtn": "确认定稿",
     "saveOnly": "保存",
-    "pathPlaceholder": "输入远端 .html 原型路径或 file:// 链接…",
+    "pathPlaceholder": "输入 .html 路径、file:// 或 http(s):// 网址…",
     "switchPath": "切换",
     "targetSession": "回传至会话：",
     "loadingMobile": "正在生成移动端高清画板与控件热区…",

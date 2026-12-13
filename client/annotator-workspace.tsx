@@ -21,6 +21,7 @@ import {
 import {
   formatAnnotationsMarkdown,
   formatByteSize,
+  normalizePrototypeUrl,
   type AnnotationPin,
 } from "../shared/annotations";
 import { instrumentHtmlForWebAnnotator } from "../shared/html-instrumenter";
@@ -304,6 +305,13 @@ export function PrototypeAnnotatorWorkspace({
     moved: boolean;
     ts: number;
   } | null>(null);
+  const webDragRef = useRef<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+    rect: { left: number; top: number; width: number; height: number };
+  } | null>(null);
 
   const bridgeToken = useMemo(
     () => `tok-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`,
@@ -315,15 +323,32 @@ export function PrototypeAnnotatorWorkspace({
   const darkTheme = isDarkSurface(theme.colors.surface0);
   const canvasBackdrop = darkTheme ? "#0D1017" : "#EEF1F4";
 
-  const fallbackStageW = Math.min(winWidth || 390, 540);
+  const isUrlSource = proto
+    ? proto.sourceKind === "url"
+    : Boolean(normalizePrototypeUrl(rawPath));
+  const useSnapshotMode = platform !== "web" || isUrlSource;
+
+  const fallbackStageW =
+    platform === "web"
+      ? Math.max(360, Math.min(1280, Math.round((winWidth || 1024) - (isNarrowLayout ? 24 : 340))))
+      : Math.min(winWidth || 390, 540);
   const fallbackStageH = Math.max(
     560,
     Math.round((stageHeight || winHeight || 844) - (compact ? 148 : 88)),
   );
-  const effectiveMobileW = Math.max(1, mobileCanvasWidth || fallbackStageW);
+  const rawCanvasW = mobileCanvasWidth || fallbackStageW;
+  const presetCapW =
+    platform === "web" && useSnapshotMode
+      ? viewportPreset === "mobile"
+        ? 414
+        : viewportPreset === "tablet"
+          ? 840
+          : rawCanvasW
+      : rawCanvasW;
+  const effectiveMobileW = Math.max(1, Math.min(rawCanvasW, presetCapW));
   const targetMobileVpW = Math.max(
     320,
-    Math.min(1440, Math.round(mobileCanvasWidth || fallbackStageW)),
+    Math.min(1440, Math.round(effectiveMobileW)),
   );
   const targetMobileVpH = Math.max(
     560,
@@ -346,16 +371,21 @@ export function PrototypeAnnotatorWorkspace({
 
     void (async () => {
       try {
+        const willLikelyUseSnapshot =
+          platform !== "web" || Boolean(normalizePrototypeUrl(trimmed));
         const loaded = await loadPrototype({
           rawPath: trimmed,
           cwd: cwd ?? null,
-          omitHtml: platform !== "web",
+          omitHtml: willLikelyUseSnapshot,
           maxInlineChars: PROTOTYPE_HTML_CHUNK_CHARS,
         });
         if (cancelled) return;
 
+        const needsSnapshot =
+          platform !== "web" || loaded.sourceKind === "url";
+
         let finalProto = loaded;
-        if (platform === "web" && !loaded.htmlComplete) {
+        if (!needsSnapshot && !loaded.htmlComplete) {
           const fullHtml = await assembleFullPrototypeHtml(
             loaded,
             readPrototypeChunk,
@@ -375,16 +405,19 @@ export function PrototypeAnnotatorWorkspace({
         setShowGlobalNote(Boolean(finalProto.savedOverallNote?.trim()));
         setActivePinId(null);
 
-        if (platform !== "web") {
+        if (needsSnapshot) {
           setMobileRendering(true);
           try {
-            const initW = Math.max(
-              320,
-              Math.min(
-                1440,
-                Math.round(stageSizeRef.current.w || fallbackStageW),
-              ),
-            );
+            const measuredW = stageSizeRef.current.w || fallbackStageW;
+            const cappedW =
+              platform === "web"
+                ? viewportPreset === "mobile"
+                  ? Math.min(414, measuredW)
+                  : viewportPreset === "tablet"
+                    ? Math.min(840, measuredW)
+                    : measuredW
+                : measuredW;
+            const initW = Math.max(320, Math.min(1440, Math.round(cappedW)));
             const initH = Math.max(
               560,
               Math.min(
@@ -399,9 +432,10 @@ export function PrototypeAnnotatorWorkspace({
             };
             const snap = await renderMobilePrototype({
               resolvedPath: loaded.resolvedPath,
+              sourceKind: loaded.sourceKind,
               viewportWidth: initW,
               viewportHeight: initH,
-              cleanChrome: true,
+              cleanChrome: loaded.sourceKind === "url" ? false : true,
               resetSession: true,
             });
             if (!cancelled) setMobileShot(snap);
@@ -433,13 +467,12 @@ export function PrototypeAnnotatorWorkspace({
 
   useEffect(() => {
     if (
-      platform === "web" ||
+      !useSnapshotMode ||
       !proto ||
       loading ||
       mobileRendering ||
       mobileInteracting ||
-      mobileCanvasWidth <= 0 ||
-      mobileStageHeight <= 0
+      (mobileCanvasWidth <= 0 && platform !== "web")
     ) {
       return;
     }
@@ -459,9 +492,10 @@ export function PrototypeAnnotatorWorkspace({
       setMobileInteracting(true);
       void renderMobilePrototype({
         resolvedPath: proto.resolvedPath,
+        sourceKind: proto.sourceKind,
         viewportWidth: targetMobileVpW,
         viewportHeight: targetMobileVpH,
-        cleanChrome,
+        cleanChrome: proto.sourceKind === "url" ? false : cleanChrome,
       })
         .then((snap) => {
           if (!cancelled) setMobileShot(snap);
@@ -475,6 +509,7 @@ export function PrototypeAnnotatorWorkspace({
       };
     }
   }, [
+    useSnapshotMode,
     platform,
     proto,
     loading,
@@ -488,9 +523,9 @@ export function PrototypeAnnotatorWorkspace({
   ]);
 
   const instrumentedHtml = useMemo(() => {
-    if (!proto?.bundledHtml || platform !== "web") return "";
+    if (!proto?.bundledHtml || useSnapshotMode) return "";
     return instrumentHtmlForWebAnnotator(proto.bundledHtml, bridgeToken, locale);
-  }, [proto?.bundledHtml, platform, bridgeToken, locale]);
+  }, [proto?.bundledHtml, useSnapshotMode, bridgeToken, locale]);
 
   // Web/Desktop postMessage listener
   useEffect(() => {
@@ -730,6 +765,30 @@ export function PrototypeAnnotatorWorkspace({
     mobileShot && mobileShot.docHeight <= targetMobileVpH + 16,
   );
 
+  const handleRefreshSnapshot = async () => {
+    if (!proto || !useSnapshotMode || mobileInteracting) return;
+    setMobileInteracting(true);
+    try {
+      const updated = await renderMobilePrototype({
+        resolvedPath: proto.resolvedPath,
+        sourceKind: proto.sourceKind,
+        viewportWidth: targetMobileVpW,
+        viewportHeight: targetMobileVpH,
+        cleanChrome: proto.sourceKind === "url" ? false : cleanChrome,
+        resetSession: true,
+      });
+      setMobileShot(updated);
+    } catch (err) {
+      toast.error(
+        t("studio.toastInteractFailed", {
+          error: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      setMobileInteracting(false);
+    }
+  };
+
   const handleMobileSwipe = async (
     scrollDeltaY: number,
     scrollXPct: number,
@@ -740,9 +799,10 @@ export function PrototypeAnnotatorWorkspace({
     try {
       const updated = await renderMobilePrototype({
         resolvedPath: proto.resolvedPath,
+        sourceKind: proto.sourceKind,
         viewportWidth: targetMobileVpW,
         viewportHeight: targetMobileVpH,
-        cleanChrome,
+        cleanChrome: proto.sourceKind === "url" ? false : cleanChrome,
         scrollDeltaY,
         scrollXPct,
         scrollYPct,
@@ -764,9 +824,10 @@ export function PrototypeAnnotatorWorkspace({
       try {
         const updated = await renderMobilePrototype({
           resolvedPath: proto.resolvedPath,
+          sourceKind: proto.sourceKind,
           viewportWidth: targetMobileVpW,
           viewportHeight: targetMobileVpH,
-          cleanChrome,
+          cleanChrome: proto.sourceKind === "url" ? false : cleanChrome,
           clickXPct: canvasXPct,
           clickYPct: canvasYPct,
         });
@@ -791,6 +852,7 @@ export function PrototypeAnnotatorWorkspace({
         hit?.screen ||
         mobileShot.activeScreens?.[0] ||
         proto.semanticScreens?.[0] ||
+        mobileShot.pageTitle ||
         proto.title ||
         t("studio.defaultScreen"),
       part: hit?.part || t("studio.defaultElement"),
@@ -801,6 +863,56 @@ export function PrototypeAnnotatorWorkspace({
       yPct: hit ? hit.screenYPct : canvasYPct,
       canvasXPct,
       canvasYPct,
+      note: "",
+    };
+    setPins((prev) => [...prev, newPin]);
+    setActivePinId(newPin.id);
+  };
+
+  const commitBoxSelection = (rect: {
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  }) => {
+    if (!proto || !mobileShot) return;
+    const left = clampPct(Math.min(rect.startX, rect.curX));
+    const top = clampPct(Math.min(rect.startY, rect.curY));
+    const w = clampPct(Math.abs(rect.curX - rect.startX));
+    const h = clampPct(Math.abs(rect.curY - rect.startY));
+    if (w < 2 && h < 2) {
+      void handleMobileTapAt(rect.startX, rect.startY);
+      return;
+    }
+    const enclosed = matchEnclosedHitParts(
+      mobileShot.hitBoxes,
+      left,
+      top,
+      w,
+      h,
+    );
+    const newPin: AnnotationPin = {
+      id: makePinId(),
+      kind: "box",
+      screen:
+        enclosed.screen ||
+        mobileShot.activeScreens?.[0] ||
+        proto.semanticScreens?.[0] ||
+        mobileShot.pageTitle ||
+        proto.title ||
+        t("studio.defaultScreen"),
+      part: enclosed.part || t("studio.defaultRegion"),
+      selector: enclosed.selector,
+      domPath: enclosed.domPath,
+      textSnippet: enclosed.textSnippet,
+      xPct: left,
+      yPct: top,
+      wPct: w,
+      hPct: h,
+      canvasXPct: left,
+      canvasYPct: top,
+      canvasWPct: w,
+      canvasHPct: h,
       note: "",
     };
     setPins((prev) => [...prev, newPin]);
@@ -852,46 +964,7 @@ export function PrototypeAnnotatorWorkspace({
     if (mode === "box" && nativeDragRect && proto && mobileShot) {
       const rect = nativeDragRect;
       setNativeDragRect(null);
-      const left = clampPct(Math.min(rect.startX, rect.curX));
-      const top = clampPct(Math.min(rect.startY, rect.curY));
-      const w = clampPct(Math.abs(rect.curX - rect.startX));
-      const h = clampPct(Math.abs(rect.curY - rect.startY));
-      if (w < 2 && h < 2) {
-        void handleMobileTapAt(rect.startX, rect.startY);
-        return;
-      }
-      const enclosed = matchEnclosedHitParts(
-        mobileShot.hitBoxes,
-        left,
-        top,
-        w,
-        h,
-      );
-      const newPin: AnnotationPin = {
-        id: makePinId(),
-        kind: "box",
-        screen:
-          enclosed.screen ||
-          mobileShot.activeScreens?.[0] ||
-          proto.semanticScreens?.[0] ||
-          proto.title ||
-          t("studio.defaultScreen"),
-        part: enclosed.part || t("studio.defaultRegion"),
-        selector: enclosed.selector,
-        domPath: enclosed.domPath,
-        textSnippet: enclosed.textSnippet,
-        xPct: left,
-        yPct: top,
-        wPct: w,
-        hPct: h,
-        canvasXPct: left,
-        canvasYPct: top,
-        canvasWPct: w,
-        canvasHPct: h,
-        note: "",
-      };
-      setPins((prev) => [...prev, newPin]);
-      setActivePinId(newPin.id);
+      commitBoxSelection(rect);
       return;
     }
 
@@ -914,6 +987,63 @@ export function PrototypeAnnotatorWorkspace({
     const xPct = clampPct((start.locX / effectiveMobileW) * 100);
     const yPct = clampPct((start.locY / effectiveMobileH) * 100);
     void handleMobileTapAt(xPct, yPct);
+  };
+
+  const onWebSnapshotPointerDown = (ev: {
+    button?: number;
+    pointerId?: number;
+    clientX: number;
+    clientY: number;
+    currentTarget: {
+      getBoundingClientRect: () => { left: number; top: number; width: number; height: number };
+      setPointerCapture?: (pointerId: number) => void;
+    };
+  }) => {
+    if (ev.button !== undefined && ev.button !== 0 && ev.button !== -1) return;
+    const rect = ev.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    if (ev.pointerId !== undefined) {
+      try {
+        ev.currentTarget.setPointerCapture?.(ev.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    const xPct = clampPct(((ev.clientX - rect.left) / rect.width) * 100);
+    const yPct = clampPct(((ev.clientY - rect.top) / rect.height) * 100);
+    webDragRef.current = { startX: xPct, startY: yPct, curX: xPct, curY: yPct, rect };
+    if (mode === "box") {
+      setNativeDragRect({ startX: xPct, startY: yPct, curX: xPct, curY: yPct });
+    }
+  };
+
+  const onWebSnapshotPointerMove = (ev: { clientX: number; clientY: number }) => {
+    const drag = webDragRef.current;
+    if (!drag) return;
+    const xPct = clampPct(((ev.clientX - drag.rect.left) / drag.rect.width) * 100);
+    const yPct = clampPct(((ev.clientY - drag.rect.top) / drag.rect.height) * 100);
+    drag.curX = xPct;
+    drag.curY = yPct;
+    if (mode === "box") {
+      setNativeDragRect((prev) => (prev ? { ...prev, curX: xPct, curY: yPct } : null));
+    }
+  };
+
+  const onWebSnapshotPointerUp = () => {
+    const drag = webDragRef.current;
+    webDragRef.current = null;
+    if (!drag) return;
+    if (mode === "box") {
+      setNativeDragRect(null);
+      commitBoxSelection(drag);
+      return;
+    }
+    if (
+      Math.abs(drag.curX - drag.startX) < 3 &&
+      Math.abs(drag.curY - drag.startY) < 3
+    ) {
+      void handleMobileTapAt(drag.startX, drag.startY);
+    }
   };
 
   const stageTargetMaxWidth =
@@ -1022,7 +1152,7 @@ export function PrototypeAnnotatorWorkspace({
   const pendingSendCount = unsentPinsCount > 0 ? unsentPinsCount : pins.length;
   const hasSentPins = unsentPinsCount < pins.length;
   const hasFeedback = pins.length > 0 || Boolean(overallNote.trim());
-  const isBusyLoading = loading || (platform !== "web" && mobileRendering);
+  const isBusyLoading = loading || (useSnapshotMode && mobileRendering);
 
   return (
     <View
@@ -1257,7 +1387,7 @@ export function PrototypeAnnotatorWorkspace({
             </View>
           ) : null}
 
-          {platform === "web" && !compact ? (
+          {platform === "web" && !compact && !isUrlSource ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("studio.cleanChromeA11y")}
@@ -1299,12 +1429,30 @@ export function PrototypeAnnotatorWorkspace({
 
         {/* Right Cluster: Compact Drawer Toggle + Primary Submit */}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+          {compact && onChangePath
+            ? renderIconButton(
+                "FolderOpen",
+                t("studio.switchPath"),
+                () => setPathPickerOpen((v) => !v),
+                pathPickerOpen,
+              )
+            : null}
+          {useSnapshotMode && proto
+            ? renderIconButton(
+                "RefreshCw",
+                t("studio.refreshSnapshot"),
+                () => {
+                  void handleRefreshSnapshot();
+                },
+                mobileInteracting,
+              )
+            : null}
           {!compact && proto
             ? renderIconButton("Copy", t("studio.copyMd"), () => {
                 void handleCopyMarkdown();
               })
             : null}
-          {!compact && proto
+          {!compact && proto && !isUrlSource
             ? renderIconButton(
                 "Download",
                 t("studio.downloadHtml", { size: formatByteSize(proto.byteSize) }),
@@ -1528,7 +1676,7 @@ export function PrototypeAnnotatorWorkspace({
         {/* Canvas Stage */}
         <View
           onLayout={
-            platform !== "web"
+            useSnapshotMode
               ? (ev: LayoutChangeEvent) => {
                   const { width: w, height: h } = ev.nativeEvent.layout;
                   if (w > 0) {
@@ -1553,11 +1701,15 @@ export function PrototypeAnnotatorWorkspace({
             alignItems: "center",
             justifyContent: "center",
             padding:
-              platform !== "web" || viewportPreset === "responsive"
+              !useSnapshotMode && viewportPreset === "responsive"
                 ? 0
-                : isNarrowLayout
-                  ? 6
-                  : 16,
+                : useSnapshotMode && platform !== "web"
+                  ? 0
+                  : viewportPreset === "responsive"
+                    ? 0
+                    : isNarrowLayout
+                      ? 6
+                      : 16,
           }}
         >
           {isBusyLoading ? (
@@ -1566,7 +1718,7 @@ export function PrototypeAnnotatorWorkspace({
               <Text
                 style={{ fontSize: 12.5, color: theme.colors.foregroundMuted }}
               >
-                {platform !== "web"
+                {useSnapshotMode
                   ? t("studio.loadingMobile")
                   : t("studio.loadingWeb")}
               </Text>
@@ -1576,7 +1728,7 @@ export function PrototypeAnnotatorWorkspace({
               style={{
                 alignItems: "center",
                 padding: 24,
-                gap: 8,
+                gap: 12,
                 maxWidth: 420,
               }}
             >
@@ -1595,8 +1747,35 @@ export function PrototypeAnnotatorWorkspace({
               >
                 {error || t("studio.selectFile")}
               </Text>
+              {onChangePath ? (
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPathPickerOpen(true)}
+                  style={({ pressed }) => ({
+                    height: 32,
+                    paddingHorizontal: 14,
+                    borderRadius: 8,
+                    borderWidth: 1,
+                    borderColor: theme.colors.border,
+                    backgroundColor: theme.colors.surface1,
+                    alignItems: "center",
+                    justifyContent: "center",
+                    opacity: pressed ? 0.75 : 1,
+                  })}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: theme.colors.foreground,
+                    }}
+                  >
+                    {t("studio.switchPath")}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
-          ) : platform === "web" ? (
+          ) : !useSnapshotMode ? (
             <View
               style={{
                 width: "100%",
@@ -1626,9 +1805,23 @@ export function PrototypeAnnotatorWorkspace({
               })}
             </View>
           ) : mobileShot ? (
-            <View style={{ flex: 1, width: "100%" }}>
+            <View
+              style={{
+                flex: 1,
+                width: "100%",
+                alignItems: "center",
+              }}
+            >
               <ScrollView
-                style={{ flex: 1 }}
+                style={{
+                  flex: 1,
+                  width: "100%",
+                }}
+                contentContainerStyle={
+                  platform === "web"
+                    ? { alignItems: "center" }
+                    : undefined
+                }
                 scrollEnabled={
                   mode !== "box" &&
                   !(
@@ -1641,13 +1834,6 @@ export function PrototypeAnnotatorWorkspace({
                 showsVerticalScrollIndicator
               >
                 <View
-                  onTouchStart={onMobileImageTouchStart}
-                  onTouchMove={onMobileImageTouchMove}
-                  onTouchEnd={onMobileImageTouchEnd}
-                  onTouchCancel={() => {
-                    tapStartRef.current = null;
-                    setNativeDragRect(null);
-                  }}
                   style={{
                     width: effectiveMobileW,
                     height: effectiveMobileH,
@@ -1655,14 +1841,63 @@ export function PrototypeAnnotatorWorkspace({
                     backgroundColor: "#FFFFFF",
                   }}
                 >
-                  <Image
-                    source={{ uri: mobileShot.imageDataUri }}
-                    resizeMode="stretch"
-                    style={{
-                      width: effectiveMobileW,
-                      height: effectiveMobileH,
-                    }}
-                  />
+                  {platform === "web" ? (
+                    createElement(
+                      "div",
+                      {
+                        onPointerDown: onWebSnapshotPointerDown,
+                        onPointerMove: onWebSnapshotPointerMove,
+                        onPointerUp: onWebSnapshotPointerUp,
+                        onPointerCancel: () => {
+                          if (webDragRef.current) {
+                            webDragRef.current = null;
+                            setNativeDragRect(null);
+                          }
+                        },
+                        style: {
+                          width: effectiveMobileW,
+                          height: effectiveMobileH,
+                          userSelect: "none",
+                          touchAction: mode === "box" ? "none" : "pan-y",
+                          cursor: mode === "interact" ? "pointer" : "crosshair",
+                        },
+                      },
+                      createElement("img", {
+                        src: mobileShot.imageDataUri,
+                        alt: proto.title || proto.fileName,
+                        draggable: false,
+                        style: {
+                          width: effectiveMobileW,
+                          height: effectiveMobileH,
+                          display: "block",
+                          pointerEvents: "none",
+                        },
+                      }),
+                    )
+                  ) : (
+                    <View
+                      onTouchStart={onMobileImageTouchStart}
+                      onTouchMove={onMobileImageTouchMove}
+                      onTouchEnd={onMobileImageTouchEnd}
+                      onTouchCancel={() => {
+                        tapStartRef.current = null;
+                        setNativeDragRect(null);
+                      }}
+                      style={{
+                        width: effectiveMobileW,
+                        height: effectiveMobileH,
+                      }}
+                    >
+                      <Image
+                        source={{ uri: mobileShot.imageDataUri }}
+                        resizeMode="stretch"
+                        style={{
+                          width: effectiveMobileW,
+                          height: effectiveMobileH,
+                        }}
+                      />
+                    </View>
+                  )}
 
                   {/* Live drag box preview on iOS/Android */}
                   {nativeDragRect && mode === "box" ? (
