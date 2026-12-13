@@ -331,6 +331,82 @@ test("renders mobile Retina snapshot + exact DOM hitBoxes over zero-port CDP pip
   }
 });
 
+test("re-renders without relayouting a 100vh app when the viewport is unchanged and keeps snapshots compact", async (t) => {
+  if (!discoverHeadlessBrowserBinary()) {
+    t.skip("No local headless browser installed");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "html-proto-latency-"));
+  try {
+    const htmlPath = join(root, "resize-counter.html");
+    writeFileSync(
+      htmlPath,
+      [
+        "<!doctype html><html><head><meta charset=\"utf-8\">",
+        "<style>html,body{margin:0;height:100%;} .app{height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;font-family:sans-serif;} button{width:180px;height:48px;}</style>",
+        "</head><body><div class=\"app\" data-screen=\"Counter\">",
+        "<button id=\"tap\" data-part=\"Tap target\" onclick=\"window.__taps=(window.__taps||0)+1;document.getElementById('taps').textContent='taps:'+window.__taps\">Tap</button>",
+        "<p id=\"taps\" data-part=\"Tap counter\">taps:0</p>",
+        "<p id=\"resizes\" data-part=\"Resize counter\">resizes:0</p>",
+        "</div><script>window.__resizes=0;window.addEventListener('resize',function(){window.__resizes++;document.getElementById('resizes').textContent='resizes:'+window.__resizes;});</script>",
+        "</body></html>",
+      ].join(""),
+      "utf8",
+    );
+
+    const findText = (
+      shot: { hitBoxes: Array<{ part: string; textSnippet?: string }> },
+      prefix: string,
+    ) =>
+      shot.hitBoxes
+        .map((b) => b.textSnippet || b.part)
+        .find((text) => text.startsWith(prefix)) ?? "";
+
+    const first = await renderMobilePrototypeSnapshot({
+      resolvedPath: htmlPath,
+      viewportWidth: 390,
+      viewportHeight: 700,
+      cleanChrome: false,
+      resetSession: true,
+    });
+    const resizesAfterLoad = findText(first, "resizes:");
+    assert.match(resizesAfterLoad, /^resizes:\d+$/);
+
+    const tapBox = first.hitBoxes.find((b) => b.part === "Tap target");
+    assert.ok(tapBox, "expected tap target hitbox");
+    if (!tapBox) throw new Error("expected tap target hitbox");
+
+    let latest = first;
+    for (let i = 0; i < 3; i++) {
+      latest = await renderMobilePrototypeSnapshot({
+        resolvedPath: htmlPath,
+        viewportWidth: 390,
+        viewportHeight: 700,
+        cleanChrome: false,
+        clickXPct: tapBox.xPct + tapBox.wPct / 2,
+        clickYPct: tapBox.yPct + tapBox.hPct / 2,
+      });
+    }
+    assert.equal(findText(latest, "taps:"), "taps:3");
+    assert.equal(
+      findText(latest, "resizes:"),
+      resizesAfterLoad,
+      "taps on an unchanged viewport must not trigger extra resize/relayout",
+    );
+
+    // 390 CSS px wide at <=1.5x DPR, JPEG q72: a simple screen must stay small.
+    const jpegBytes = Buffer.from(latest.imageDataUri.split(",")[1] ?? "", "base64");
+    assert.ok(jpegBytes.length > 1000);
+    assert.ok(
+      jpegBytes.length < 60_000,
+      `snapshot should be compact, got ${jpegBytes.length} bytes`,
+    );
+  } finally {
+    disposeMobileRenderer();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("switches sandboxed iframe from interact to pin mode via contentWindow.postMessage and pins elements despite pointerup innerHTML re-renders", async (t) => {
   if (!discoverHeadlessBrowserBinary()) {
     t.skip("No local headless browser installed");
@@ -1026,4 +1102,5 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
     else process.env.PASEO_HOME = prevPaseoHome;
   }
 });
+
 // end of tests

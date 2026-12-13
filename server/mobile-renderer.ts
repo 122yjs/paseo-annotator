@@ -25,6 +25,20 @@ const CLEAN_CHROME_CSS = `
 
 let customBrowserPathOverride = "";
 
+function readNumberEnv(name: string, fallback: number, min: number, max: number): number {
+  const raw = Number(process.env[name]);
+  if (!Number.isFinite(raw) || raw <= 0) return fallback;
+  return Math.max(min, Math.min(max, raw));
+}
+
+// Snapshot cost knobs. The snapshot is shown at roughly CSS-pixel size on the
+// phone, so 1.5x keeps text crisp while cutting pixels ~44% vs 2x, and JPEG
+// quality 72 roughly halves bytes again vs 88. Override via env if needed.
+const SNAPSHOT_MAX_DPR = readNumberEnv("PASEO_PROTOTYPE_SNAPSHOT_DPR", 1.5, 1, 3);
+const SNAPSHOT_JPEG_QUALITY = Math.round(
+  readNumberEnv("PASEO_PROTOTYPE_SNAPSHOT_QUALITY", 72, 30, 95),
+);
+
 export function setCustomBrowserExecutablePath(pathValue: string): void {
   customBrowserPathOverride = pathValue.trim();
 }
@@ -159,6 +173,8 @@ class ZeroPortPipeBrowser {
     loadedKey: string;
     docWidth: number;
     docHeight: number;
+    /** Last Emulation.setDeviceMetricsOverride applied, to skip redundant relayouts. */
+    metricsKey: string;
   } | null = null;
   private mutex: Promise<void> = Promise.resolve();
 
@@ -351,6 +367,7 @@ class ZeroPortPipeBrowser {
       loadedKey: "",
       docWidth: 414,
       docHeight: 800,
+      metricsKey: "",
     };
     this.touchIdleTimer();
     return { sessionId, frameId };
@@ -397,6 +414,22 @@ class ZeroPortPipeBrowser {
     });
   }
 
+  /**
+   * Apply device metrics only when they actually change. Every override forces
+   * a full relayout (and resize events for 100vh apps), so skipping no-op
+   * overrides removes a relayout + settle wait from each tap/swipe.
+   */
+  private async applyDeviceMetrics(
+    sessionId: string,
+    metrics: { width: number; height: number; deviceScaleFactor: number; mobile: boolean },
+  ): Promise<boolean> {
+    const key = `${metrics.width}x${metrics.height}@${metrics.deviceScaleFactor}${metrics.mobile ? "m" : "d"}`;
+    if (this.pageSession && this.pageSession.metricsKey === key) return false;
+    await this.sendCdp("Emulation.setDeviceMetricsOverride", metrics, sessionId);
+    if (this.pageSession) this.pageSession.metricsKey = key;
+    return true;
+  }
+
   public runSerialized<T>(fn: () => Promise<T>): Promise<T> {
     const next = this.mutex.then(fn, fn);
     this.mutex = next.then(
@@ -435,16 +468,12 @@ class ZeroPortPipeBrowser {
         this.pageSession.loadedKey !== key;
 
       if (needsReload) {
-        await this.sendCdp(
-          "Emulation.setDeviceMetricsOverride",
-          {
-            width: params.viewportWidth,
-            height: targetVpH,
-            deviceScaleFactor: 2,
-            mobile: params.viewportWidth <= 540,
-          },
-          sessionId,
-        );
+        await this.applyDeviceMetrics(sessionId, {
+          width: params.viewportWidth,
+          height: targetVpH,
+          deviceScaleFactor: SNAPSHOT_MAX_DPR,
+          mobile: params.viewportWidth <= 540,
+        });
 
         if (params.sourceKind === "url") {
           const navRes = await this.sendCdp(
@@ -660,18 +689,19 @@ class ZeroPortPipeBrowser {
         measureRes.result as { value?: { docW: number; docH: number } }
       )?.value) ?? { docW: params.viewportWidth, docH: targetVpH };
 
-      const safeDpr = Math.min(2, Math.max(1, Math.floor((7200 / docH) * 10) / 10));
-      await this.sendCdp(
-        "Emulation.setDeviceMetricsOverride",
-        {
-          width: params.viewportWidth,
-          height: docH,
-          deviceScaleFactor: safeDpr,
-          mobile: params.viewportWidth <= 540,
-        },
-        sessionId,
+      const safeDpr = Math.min(
+        SNAPSHOT_MAX_DPR,
+        Math.max(1, Math.floor((7200 / docH) * 10) / 10),
       );
-      await new Promise((r) => setTimeout(r, 35));
+      const metricsChanged = await this.applyDeviceMetrics(sessionId, {
+        width: params.viewportWidth,
+        height: docH,
+        deviceScaleFactor: safeDpr,
+        mobile: params.viewportWidth <= 540,
+      });
+      if (metricsChanged) {
+        await new Promise((r) => setTimeout(r, 35));
+      }
 
       // Extract exact DOM HitBoxes + currently visible [data-screen] names
       const hitRes = await this.sendCdp(
@@ -790,9 +820,12 @@ class ZeroPortPipeBrowser {
         "Page.captureScreenshot",
         {
           format: "jpeg",
-          quality: 88,
+          quality: SNAPSHOT_JPEG_QUALITY,
           clip: { x: 0, y: 0, width: docW, height: docH, scale: 1 },
-          captureBeyondViewport: true,
+          // The viewport is already sized to docH above, so the clip lies
+          // inside it. captureBeyondViewport=true would make Chrome resize the
+          // viewport for every capture, firing resize + relayout in 100vh apps.
+          captureBeyondViewport: false,
         },
         sessionId,
       );
