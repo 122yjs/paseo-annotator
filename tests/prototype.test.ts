@@ -3,12 +3,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 
@@ -772,5 +773,121 @@ test("streams 9.5 MB Base64-heavy HTML prototypes in Relay-safe chunks and skips
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("supports Korean (ko) locale keys, web instrumentation copy, and feedback markdown round-trip", () => {
+  const flattenKeys = (
+    obj: Record<string, unknown>,
+    prefix = "",
+  ): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const [k, v] of Object.entries(obj)) {
+      const nextKey = prefix ? `${prefix}.${k}` : k;
+      if (typeof v === "string") {
+        out.set(nextKey, v);
+      } else if (v && typeof v === "object") {
+        for (const [subK, subV] of flattenKeys(
+          v as Record<string, unknown>,
+          nextKey,
+        )) {
+          out.set(subK, subV);
+        }
+      }
+    }
+    return out;
+  };
+
+  const extractPlaceholders = (s: string): string[] =>
+    Array.from(s.matchAll(/\{\{\s*(\w+)\s*\}\}/g), (m) => m[1] ?? "").sort();
+
+  const enJson = JSON.parse(
+    readFileSync(resolve("client", "locales", "en.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const koJson = JSON.parse(
+    readFileSync(resolve("client", "locales", "ko.json"), "utf8"),
+  ) as Record<string, unknown>;
+
+  const enMap = flattenKeys(enJson);
+  const koMap = flattenKeys(koJson);
+  assert.deepEqual(Array.from(koMap.keys()).sort(), Array.from(enMap.keys()).sort());
+  for (const [key, enVal] of enMap) {
+    const koVal = koMap.get(key) ?? "";
+    assert.ok(koVal.trim().length > 0, `Empty Korean translation for ${key}`);
+    assert.deepEqual(
+      extractPlaceholders(koVal),
+      extractPlaceholders(enVal),
+      `Placeholder mismatch for ${key}`,
+    );
+  }
+
+  const instrumented = instrumentHtmlForWebAnnotator(
+    "<html><body><button>확인</button></body></html>",
+    "tok-ko",
+    "ko-KR",
+  );
+  assert.equal(instrumented.includes("핀 찍기 모드"), true);
+  assert.equal(instrumented.includes("상호작용으로 돌아가기"), true);
+
+  const changesMd = formatAnnotationsMarkdown({
+    fileName: "checkout.html",
+    resolvedPath: "/tmp/checkout.html",
+    savedMarkdownPath: "/tmp/.annotations.md",
+    locale: "ko",
+    overallNote: "전체 간격을 조금 넓혀 주세요",
+    pins: [
+      {
+        id: "p1",
+        kind: "pin",
+        screen: "결제 화면",
+        part: "결제 버튼",
+        selector: "button.pay",
+        domPath: "main > button.pay",
+        textSnippet: "결제하기",
+        xPct: 48.2,
+        yPct: 76.4,
+        note: "높이를 48px로 키워 주세요",
+      },
+      {
+        id: "p2",
+        kind: "box",
+        screen: "결제 화면",
+        part: "요약 카드",
+        selector: "section.summary",
+        xPct: 12.0,
+        yPct: 24.0,
+        wPct: 76.0,
+        hPct: 20.0,
+        note: "모바일에서 여백 축소",
+      },
+    ],
+  });
+
+  const parsedChanges = parsePrototypeFeedbackMessage(changesMd);
+  assert.ok(parsedChanges);
+  if (!parsedChanges) throw new Error("Expected parsed Korean changes feedback");
+  assert.equal(parsedChanges.status, "changes_requested");
+  assert.equal(parsedChanges.fileName, "checkout.html");
+  assert.equal(parsedChanges.prototypePath, "/tmp/checkout.html");
+  assert.equal(parsedChanges.savedMarkdownPath, "/tmp/.annotations.md");
+  assert.equal(parsedChanges.overallNote, "전체 간격을 조금 넓혀 주세요");
+  assert.equal(parsedChanges.items.length, 2);
+  assert.equal(parsedChanges.items[0]?.kind, "pin");
+  assert.equal(parsedChanges.items[0]?.domPath, "main > button.pay");
+  assert.equal(parsedChanges.items[0]?.textSnippet, "결제하기");
+  assert.equal(parsedChanges.items[1]?.kind, "box");
+
+  const approvedMd = formatAnnotationsMarkdown({
+    fileName: "checkout.html",
+    resolvedPath: "/tmp/checkout.html",
+    approvedAsIs: true,
+    locale: "ko-KR",
+    pins: [],
+  });
+  const parsedApproved = parsePrototypeFeedbackMessage(approvedMd);
+  assert.ok(parsedApproved);
+  if (!parsedApproved) throw new Error("Expected parsed Korean approved feedback");
+  assert.equal(parsedApproved.status, "approved");
+  assert.equal(parsedApproved.items.length, 0);
+  assert.equal(parsedApproved.overallNote, undefined);
 });
 // end of tests

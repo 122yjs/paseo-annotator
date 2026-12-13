@@ -282,9 +282,22 @@ export function extractSemanticTargetsFromHtml(html: string): ExtractedSemanticT
   };
 }
 
+export type ProtoLocale = "en" | "zh-CN" | "ko";
+
 export function isChineseLocale(locale?: string | null): boolean {
   if (!locale) return false;
   return /^zh(?:\b|[-_])/i.test(locale.trim());
+}
+
+export function isKoreanLocale(locale?: string | null): boolean {
+  if (!locale) return false;
+  return /^ko(?:\b|[-_])/i.test(locale.trim());
+}
+
+export function resolveProtoLocale(locale?: string | null): ProtoLocale {
+  if (isChineseLocale(locale)) return "zh-CN";
+  if (isKoreanLocale(locale)) return "ko";
+  return "en";
 }
 
 function escapeXmlAttr(value: string): string {
@@ -313,7 +326,9 @@ export function formatAnnotationsMarkdown(params: {
     approvedAsIs,
     locale,
   } = params;
-  const zh = isChineseLocale(locale);
+  const resolvedLocale = resolveProtoLocale(locale);
+  const zh = resolvedLocale === "zh-CN";
+  const ko = resolvedLocale === "ko";
   const trimmedOverall = overallNote?.trim() ?? "";
   const safeFileAttr = escapeXmlAttr(fileName);
 
@@ -329,6 +344,20 @@ export function formatAnnotationsMarkdown(params: {
         trimmedOverall
           ? `整体说明：${trimmedOverall}`
           : "无额外视觉/交互修改标注，请按此原型继续推进实现。",
+        "</prototype-feedback>",
+      ];
+      return header.join("\n");
+    }
+    if (ko) {
+      const header = [
+        openTag,
+        `### ✅ HTML 프로토타입 승인됨: \`${fileName}\``,
+        `- 프로토타입 파일: \`${resolvedPath}\``,
+        ...(savedMarkdownPath ? [`- 저장된 피드백: \`${savedMarkdownPath}\``] : []),
+        "",
+        trimmedOverall
+          ? `전체 메모: ${trimmedOverall}`
+          : "수정 요청 없이 승인되었습니다. 이 프로토타입을 기준으로 구현을 진행해 주세요.",
         "</prototype-feedback>",
       ];
       return header.join("\n");
@@ -367,7 +396,10 @@ export function formatAnnotationsMarkdown(params: {
     pins.forEach((pin, idx) => {
       const num = idx + 1;
       const screenPrefix =
-        pin.screen && pin.screen !== "主画板" && pin.screen !== "Main Canvas"
+        pin.screen &&
+        pin.screen !== "主画板" &&
+        pin.screen !== "Main Canvas" &&
+        pin.screen !== "기본 캔버스"
           ? `[${pin.screen}] `
           : "";
       const coordDesc =
@@ -397,6 +429,55 @@ export function formatAnnotationsMarkdown(params: {
     return lines.join("\n");
   }
 
+  if (ko) {
+    const screenSummaryKo =
+      distinctScreens > 1 ? ` (화면 **${distinctScreens}**개)` : "";
+    const lines: string[] = [
+      openTag,
+      `### 📌 HTML 프로토타입 주석 피드백: \`${fileName}\``,
+      `- 프로토타입 파일: \`${resolvedPath}\``,
+      ...(savedMarkdownPath ? [`- 저장된 피드백: \`${savedMarkdownPath}\``] : []),
+      `- 주석 수: **${pins.length}**건${screenSummaryKo}`,
+      "",
+    ];
+
+    pins.forEach((pin, idx) => {
+      const num = idx + 1;
+      const screenPrefix =
+        pin.screen &&
+        pin.screen !== "기본 캔버스" &&
+        pin.screen !== "Main Canvas" &&
+        pin.screen !== "主画板"
+          ? `[${pin.screen}] `
+          : "";
+      const coordDesc =
+        pin.kind === "box" && pin.wPct && pin.hPct
+          ? `영역 \`${pin.xPct.toFixed(1)}%, ${pin.yPct.toFixed(1)}%\` · 크기 \`${pin.wPct.toFixed(1)}% × ${pin.hPct.toFixed(1)}%\``
+          : `핀 \`${pin.xPct.toFixed(1)}%, ${pin.yPct.toFixed(1)}%\``;
+      const selSuffix = pin.selector ? ` · \`${pin.selector}\`` : "";
+      const noteText =
+        pin.note.trim() || "(수정이 필요합니다 — 맥락에 맞게 다듬어 주세요)";
+      lines.push(
+        `${num}. **#${num} ${screenPrefix}${pin.part || "캔버스 영역"}** (${coordDesc}${selSuffix})`,
+      );
+      if (pin.domPath && pin.domPath !== pin.selector) {
+        lines.push(`   - DOM 경로: \`${pin.domPath}\``);
+      }
+      if (pin.textSnippet) {
+        lines.push(`   - 요소 텍스트: "${pin.textSnippet.replace(/\r?\n/g, " ")}"`);
+      }
+      lines.push(`   > ${noteText.replace(/\r?\n/g, "\n   > ")}`);
+    });
+
+    if (trimmedOverall) {
+      lines.push("");
+      lines.push(`**전체 메모**: ${trimmedOverall}`);
+    }
+
+    lines.push("</prototype-feedback>");
+    return lines.join("\n");
+  }
+
   const screenSummaryEn =
     distinctScreens > 1 ? ` across **${distinctScreens}** screens` : "";
   const lines: string[] = [
@@ -411,7 +492,10 @@ export function formatAnnotationsMarkdown(params: {
   pins.forEach((pin, idx) => {
     const num = idx + 1;
     const screenPrefix =
-      pin.screen && pin.screen !== "Main Canvas" && pin.screen !== "主画板"
+      pin.screen &&
+      pin.screen !== "Main Canvas" &&
+      pin.screen !== "主画板" &&
+      pin.screen !== "기본 캔버스"
         ? `[${pin.screen}] `
         : "";
     const coordDesc =
@@ -480,7 +564,9 @@ export function parsePrototypeFeedbackMessage(
     trimmed.startsWith("### 📌 HTML 原型视觉批注反馈：") ||
     trimmed.startsWith("### ✅ HTML 原型确认通过：") ||
     trimmed.startsWith("### 📌 HTML Prototype Annotations:") ||
-    trimmed.startsWith("### ✅ HTML Prototype Approved:");
+    trimmed.startsWith("### ✅ HTML Prototype Approved:") ||
+    trimmed.startsWith("### 📌 HTML 프로토타입 주석 피드백:") ||
+    trimmed.startsWith("### ✅ HTML 프로토타입 승인됨:");
 
   if (!hasEnvelope && !hasLegacyHeader) return null;
 
@@ -495,7 +581,8 @@ export function parsePrototypeFeedbackMessage(
     /status="approved"/i.test(trimmed) ||
     headingLine.includes("✅") ||
     headingLine.includes("确认通过") ||
-    headingLine.includes("Approved");
+    headingLine.includes("Approved") ||
+    headingLine.includes("승인됨");
 
   const headingFileMatch = /`([^`]+)`/.exec(headingLine);
   const attrFileMatch = /\bfile="([^"]+)"/i.exec(trimmed);
@@ -524,7 +611,9 @@ export function parsePrototypeFeedbackMessage(
     if (!line || line.startsWith("### ")) continue;
 
     const protoPathMatch =
-      /^-\s*(?:原型文件|Prototype file)[：:]\s*`([^`]+)`/.exec(line);
+      /^-\s*(?:原型文件|Prototype file|프로토타입 파일)[：:]\s*`([^`]+)`/.exec(
+        line,
+      );
     if (protoPathMatch?.[1]) {
       prototypePath = protoPathMatch[1].trim();
       if (!headingFileMatch && prototypePath) {
@@ -534,18 +623,20 @@ export function parsePrototypeFeedbackMessage(
     }
 
     const savedMdMatch =
-      /^-\s*(?:批注存档|Saved feedback)[：:]\s*`([^`]+)`/.exec(line);
+      /^-\s*(?:批注存档|Saved feedback|저장된 피드백)[：:]\s*`([^`]+)`/.exec(
+        line,
+      );
     if (savedMdMatch?.[1]) {
       savedMarkdownPath = savedMdMatch[1].trim();
       continue;
     }
 
-    if (/^-\s*(?:标注数量|Annotations)[：:]/.test(line)) {
+    if (/^-\s*(?:标注数量|Annotations|주석 수)[：:]/.test(line)) {
       continue;
     }
 
     const overallMatch =
-      /^(?:\*\*(?:整体补充说明|Overall notes)\*\*|整体说明|Overall note)[：:]\s*(.+)$/.exec(
+      /^(?:\*\*(?:整体补充说明|Overall notes|전체 메모)\*\*|整体说明|Overall note|전체 메모)[：:]\s*(.+)$/.exec(
         line,
       );
     if (overallMatch?.[1]) {
@@ -566,7 +657,9 @@ export function parsePrototypeFeedbackMessage(
       const part = itemMatch[3]?.trim() || "UI";
       const metaRaw = itemMatch[4]?.trim() ?? "";
       const isBox =
-        metaRaw.startsWith("框选") || metaRaw.toLowerCase().startsWith("region");
+        metaRaw.startsWith("框选") ||
+        metaRaw.toLowerCase().startsWith("region") ||
+        metaRaw.startsWith("영역");
 
       let selector: string | undefined;
       let coordSummary = metaRaw.replace(/`/g, "");
@@ -593,13 +686,17 @@ export function parsePrototypeFeedbackMessage(
     }
 
     if (currentItem) {
-      const domPathMatch = /^-\s*DOM\s*(?:路径|path)[：:]\s*`([^`]+)`/i.exec(line);
+      const domPathMatch = /^-\s*DOM\s*(?:路径|path|경로)[：:]\s*`([^`]+)`/i.exec(
+        line,
+      );
       if (domPathMatch?.[1]) {
         currentItem.domPath = domPathMatch[1].trim();
         continue;
       }
       const textSnapMatch =
-        /^-\s*(?:元素文本|Element text)[：:]\s*[「"](.+)[」"]$/.exec(line);
+        /^-\s*(?:元素文本|Element text|요소 텍스트)[：:]\s*[「"](.+)[」"]$/.exec(
+          line,
+        );
       if (textSnapMatch?.[1]) {
         currentItem.textSnippet = textSnapMatch[1].trim();
         continue;
@@ -607,7 +704,7 @@ export function parsePrototypeFeedbackMessage(
       const quoteMatch = /^>\s?(.*)$/.exec(line);
       if (quoteMatch) {
         const chunk = (quoteMatch[1] ?? "")
-          .replace(/^\*\*(?:修改意见|Note)\*\*[：:]\s*/, "")
+          .replace(/^\*\*(?:修改意见|Note|메모)\*\*[：:]\s*/, "")
           .trim();
         currentItem.note = currentItem.note
           ? `${currentItem.note}\n${chunk}`
@@ -626,7 +723,8 @@ export function parsePrototypeFeedbackMessage(
     if (
       joined &&
       !joined.includes("无额外视觉/交互修改标注") &&
-      !joined.includes("Approved with no visual or interaction changes")
+      !joined.includes("Approved with no visual or interaction changes") &&
+      !joined.includes("수정 요청 없이 승인되었습니다")
     ) {
       overallNote = joined;
     }

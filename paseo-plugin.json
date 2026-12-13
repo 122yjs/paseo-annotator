@@ -6,6 +6,10 @@
     "zh-CN": {
       "name": "HTML 原型审稿与标注",
       "description": "零额外端口直接预览交互式 HTML 界面原型，支持点按水滴图钉、框选区域批注与一键将结构化反馈打回当前会话。"
+    },
+    "ko": {
+      "name": "Prototype Annotator",
+      "description": "포트 열기 없이 Paseo에서 인터랙티브 HTML UI 프로토타입을 미리 보고, 핀이나 영역 박스를 찍어 구조화된 Markdown 피드백을 에이전트에 전달합니다."
     }
   },
   "icon": "assets/icon.png",

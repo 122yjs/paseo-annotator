@@ -4,6 +4,7 @@ import type {
   PluginTranslations,
 } from "@getpaseo/plugin/client";
 import en from "./locales/en.json";
+import ko from "./locales/ko.json";
 import zhCN from "./locales/zh-CN.json";
 
 type Resource = typeof en;
@@ -21,13 +22,14 @@ export type ProtoValues = Readonly<Record<string, string | number>>;
 
 export const protoMessages: PluginTranslations<Resource> | null =
   typeof sdk.defineTranslations === "function"
-    ? sdk.defineTranslations({ resources: { en, "zh-CN": zhCN } })
+    ? sdk.defineTranslations({ resources: { en, "zh-CN": zhCN, ko } })
     : null;
 
-function resolveStaticLocale(): "en" | "zh-CN" {
+function resolveStaticLocale(): "en" | "zh-CN" | "ko" {
   try {
     const lang = Intl.DateTimeFormat().resolvedOptions().locale || "";
     if (/^zh(?:\b|[-_])/i.test(lang)) return "zh-CN";
+    if (/^ko(?:\b|[-_])/i.test(lang)) return "ko";
   } catch {
     // ignore
   }
@@ -80,10 +82,9 @@ export function useProtoI18n(): {
     };
   }
   const fallbackLocale = resolveStaticLocale();
-  const dict = (fallbackLocale === "zh-CN" ? zhCN : en) as unknown as Record<
-    string,
-    unknown
-  >;
+  const dict = (
+    fallbackLocale === "zh-CN" ? zhCN : fallbackLocale === "ko" ? ko : en
+  ) as unknown as Record<string, unknown>;
   return {
     locale: fallbackLocale,
     t: (key, values) => interpolate(dict, key, values),

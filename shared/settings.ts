@@ -33,3 +33,11 @@ export const AGENT_PROTOTYPE_SNIPPET_ZH = [
   "- 严禁为预览原型启动任何本地 HTTP 端口或映射服务，Prototype Annotator 插件会全程通过 Paseo 加密通道零端口直连渲染。",
   "- 把按钮点击、Tab 切换、弹窗与滑动手势做成真实可交互状态，不要在 `.html` 内手写顶部打标栏或批注侧栏；给画板外层加 `data-screen=\"页面名\"`，给关键控件加 `data-part=\"控件语义名\"`。",
 ].join("\n");
+
+export const AGENT_PROTOTYPE_SNIPPET_KO = [
+  "# 인터랙티브 HTML 프로토타입 작성 규칙",
+  "",
+  "- 새 화면 설계, 레이아웃·시각 개편 또는 다중 상태 다이얼로그를 다룰 때는 실제 코드를 고치기 전에 `.artifacts/prototypes/` 아래에 자체 완결형 `.html` 프로토타입을 작성하고 `[prototype.html](file:///절대/경로/prototype.html)` 형식으로 링크하세요.",
+  "- 프로토타입 미리보기를 위해 로컬 HTTP 서버나 포트 터널을 절대 띄우지 마세요. Paseo의 Prototype Annotator가 암호화된 Paseo 채널을 통해 `.html`을 직접 렌더링합니다.",
+  "- 버튼, 탭, 모달, 드래그 제스처를 실제로 동작하게 만들고, 자체 주석 툴바나 사이드바는 넣지 마세요. 화면 컨테이너에는 `data-screen=\"화면명\"`, 주요 인터랙티브 요소에는 `data-part=\"컨트롤명\"`을 추가하세요.",
+].join("\n");

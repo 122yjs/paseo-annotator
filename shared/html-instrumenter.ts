@@ -1,4 +1,4 @@
-import { isChineseLocale } from "./annotations";
+import { resolveProtoLocale } from "./annotations";
 
 /**
  * Injects a Figma-grade zero-network visual inspection, teardrop pin, box-select,
@@ -10,9 +10,9 @@ export function instrumentHtmlForWebAnnotator(
   locale?: string | null,
 ): string {
   const safeTokenJson = JSON.stringify(bridgeToken);
-  const zh = isChineseLocale(locale);
+  const resolvedLocale = resolveProtoLocale(locale);
   const uiCopyJson = JSON.stringify(
-    zh
+    resolvedLocale === "zh-CN"
       ? {
           pinBanner: "📌 点按打标模式（按住 Option/Alt 点击可触发按钮）",
           boxBanner: "🔲 框选打标模式（拖拽画框批注）",
@@ -27,20 +27,35 @@ export function instrumentHtmlForWebAnnotator(
           done: "完成",
           hudOptionHint: " · Option+点击触发按钮",
         }
-      : {
-          pinBanner: "📌 Pin mode (Option/Alt + click to trigger buttons)",
-          boxBanner: "🔲 Box-select mode (drag to highlight a region)",
-          backToInteract: "Back to Interact",
-          screenFallback: "Screen",
-          mainScreenFallback: "Main Canvas",
-          canvasRegion: "Canvas region",
-          componentFallback: "Component",
-          elementFallback: "UI element",
-          notePlaceholder: "Describe the change (press Enter to close)…",
-          deletePin: "Delete pin",
-          done: "Done",
-          hudOptionHint: " · Option+click to trigger button",
-        },
+      : resolvedLocale === "ko"
+        ? {
+            pinBanner: "📌 핀 찍기 모드 (Option/Alt + 클릭으로 버튼 실행)",
+            boxBanner: "🔲 영역 선택 모드 (드래그해서 영역 지정)",
+            backToInteract: "상호작용으로 돌아가기",
+            screenFallback: "화면",
+            mainScreenFallback: "기본 캔버스",
+            canvasRegion: "캔버스 영역",
+            componentFallback: "컴포넌트",
+            elementFallback: "UI 요소",
+            notePlaceholder: "변경할 내용을 입력하세요 (Enter로 닫기)…",
+            deletePin: "핀 삭제",
+            done: "완료",
+            hudOptionHint: " · Option+클릭으로 버튼 실행",
+          }
+        : {
+            pinBanner: "📌 Pin mode (Option/Alt + click to trigger buttons)",
+            boxBanner: "🔲 Box-select mode (drag to highlight a region)",
+            backToInteract: "Back to Interact",
+            screenFallback: "Screen",
+            mainScreenFallback: "Main Canvas",
+            canvasRegion: "Canvas region",
+            componentFallback: "Component",
+            elementFallback: "UI element",
+            notePlaceholder: "Describe the change (press Enter to close)…",
+            deletePin: "Delete pin",
+            done: "Done",
+            hudOptionHint: " · Option+click to trigger button",
+          },
   );
 
   const injectedSnippet = `

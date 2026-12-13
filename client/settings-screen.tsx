@@ -16,7 +16,7 @@ import {
 } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { isChineseLocale } from "../shared/annotations";
+import { resolveProtoLocale } from "../shared/annotations";
 import {
   getBundledSkillsStatusRpc,
   manageBundledSkillsRpc,
@@ -25,6 +25,7 @@ import {
 } from "../shared/rpc";
 import {
   AGENT_PROTOTYPE_SNIPPET_EN,
+  AGENT_PROTOTYPE_SNIPPET_KO,
   AGENT_PROTOTYPE_SNIPPET_ZH,
   prototypeAnnotatorSettings,
 } from "../shared/settings";
@@ -189,9 +190,13 @@ export function PrototypeAnnotatorSettingsScreen({
             hint={t("settings.copySnippetHint")}
             actionLabel={t("settings.copyBtn")}
             onPress={() => {
-              const snippet = isChineseLocale(locale)
-                ? AGENT_PROTOTYPE_SNIPPET_ZH
-                : AGENT_PROTOTYPE_SNIPPET_EN;
+              const targetLocale = resolveProtoLocale(locale);
+              const snippet =
+                targetLocale === "zh-CN"
+                  ? AGENT_PROTOTYPE_SNIPPET_ZH
+                  : targetLocale === "ko"
+                    ? AGENT_PROTOTYPE_SNIPPET_KO
+                    : AGENT_PROTOTYPE_SNIPPET_EN;
               void copyText(snippet).then(() => {
                 toast.show(t("settings.copiedSnippet"), { variant: "success" });
               });
