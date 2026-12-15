@@ -407,6 +407,49 @@ test("re-renders without relayouting a 100vh app when the viewport is unchanged 
   }
 });
 
+test("re-runs top-level const scripts when a viewport resize reloads the prototype", async (t) => {
+  if (!discoverHeadlessBrowserBinary()) {
+    t.skip("No local headless browser installed");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "html-proto-resize-"));
+  try {
+    const htmlPath = join(root, "script-built.html");
+    writeFileSync(
+      htmlPath,
+      "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><div id=\"app\" data-screen=\"App\"></div>" +
+        "<script>const app=document.getElementById('app');app.innerHTML='<button data-part=\"Built by script\">Go</button>';</script>" +
+        "</body></html>",
+      "utf8",
+    );
+    const hasBuiltButton = (shot: { hitBoxes: Array<{ part: string }> }) =>
+      shot.hitBoxes.some((b) => b.part === "Built by script");
+
+    const first = await renderMobilePrototypeSnapshot({
+      resolvedPath: htmlPath,
+      viewportWidth: 390,
+      viewportHeight: 700,
+      cleanChrome: false,
+      resetSession: true,
+    });
+    assert.ok(hasBuiltButton(first));
+
+    const resized = await renderMobilePrototypeSnapshot({
+      resolvedPath: htmlPath,
+      viewportWidth: 700,
+      viewportHeight: 700,
+      cleanChrome: false,
+    });
+    assert.ok(
+      hasBuiltButton(resized),
+      "a resize reload must run the prototype's scripts in a fresh JS realm",
+    );
+  } finally {
+    disposeMobileRenderer();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("switches sandboxed iframe from interact to pin mode via contentWindow.postMessage and pins elements despite pointerup innerHTML re-renders", async (t) => {
   if (!discoverHeadlessBrowserBinary()) {
     t.skip("No local headless browser installed");

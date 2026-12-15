@@ -575,6 +575,10 @@ class ZeroPortPipeBrowser {
               : `<meta name="viewport" content="width=device-width, initial-scale=1">${htmlToLoad}`;
           }
 
+          // setDocumentContent keeps the previous document's JS realm, so a
+          // reload (resize, refresh) re-runs top-level const/let/class and dies
+          // on "already declared". Navigating first gives a fresh realm.
+          await this.sendCdp("Page.navigate", { url: "about:blank" }, sessionId);
           await this.sendCdp(
             "Page.setDocumentContent",
             { frameId, html: htmlToLoad },
