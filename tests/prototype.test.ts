@@ -450,6 +450,53 @@ test("re-runs top-level const scripts when a viewport resize reloads the prototy
   }
 });
 
+test("captures the settled frame when a tap starts a delayed entrance animation", async (t) => {
+  if (!discoverHeadlessBrowserBinary()) {
+    t.skip("No local headless browser installed");
+    return;
+  }
+  const root = mkdtempSync(join(tmpdir(), "html-proto-anim-"));
+  try {
+    const htmlPath = join(root, "entrance.html");
+    writeFileSync(
+      htmlPath,
+      "<!doctype html><html><head><meta charset=\"utf-8\"><style>" +
+        "@keyframes spin{to{transform:rotate(360deg)}}@keyframes enter{from{opacity:0}}" +
+        ".spinner{width:20px;height:20px;animation:spin 1s linear infinite}" +
+        ".toast{animation:enter .4s 2s backwards}" +
+        "</style></head><body><div class=\"spinner\" data-part=\"Spinner\"></div>" +
+        "<button data-part=\"Show toast\" onclick=\"document.body.insertAdjacentHTML('beforeend','<p class=toast data-part=Toast>Saved</p>')\">Show</button>" +
+        "</body></html>",
+      "utf8",
+    );
+    const base = {
+      resolvedPath: htmlPath,
+      viewportWidth: 390,
+      viewportHeight: 700,
+      cleanChrome: false,
+    };
+    const first = await renderMobilePrototypeSnapshot({ ...base, resetSession: true });
+    const btn = first.hitBoxes.find((b) => b.part === "Show toast");
+    assert.ok(btn, "expected button hitbox");
+    if (!btn) throw new Error("expected button hitbox");
+
+    // The infinite spinner comes first in document order, so finishing must
+    // not abort on it before reaching the toast.
+    const tapped = await renderMobilePrototypeSnapshot({
+      ...base,
+      clickXPct: btn.xPct + btn.wPct / 2,
+      clickYPct: btn.yPct + btn.hPct / 2,
+    });
+    assert.ok(
+      tapped.hitBoxes.some((b) => b.part === "Toast"),
+      "a tap-triggered entrance animation must be captured finished, not still at opacity 0",
+    );
+  } finally {
+    disposeMobileRenderer();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("switches sandboxed iframe from interact to pin mode via contentWindow.postMessage and pins elements despite pointerup innerHTML re-renders", async (t) => {
   if (!discoverHeadlessBrowserBinary()) {
     t.skip("No local headless browser installed");

@@ -718,6 +718,14 @@ class ZeroPortPipeBrowser {
         "Runtime.evaluate",
         {
           expression: `(() => {
+            // Capture the settled frame, not a mid-animation one: fast-forward the
+            // finite animations a tap/load started (entrance effects, accordion
+            // height). Paused and scroll-driven ones are left alone; infinite
+            // ones throw on finish() and keep running.
+            for (const a of document.getAnimations()) {
+              if (a.playState !== "running" || a.timeline !== document.timeline) continue;
+              try { a.finish(); } catch (e) {}
+            }
             const docW = Math.max(document.documentElement.scrollWidth, document.body ? document.body.scrollWidth : 0, window.innerWidth, 1);
             const rawScrollH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, ${targetVpH});
             const docH = Math.min(7600, rawScrollH);
