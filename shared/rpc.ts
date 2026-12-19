@@ -52,7 +52,7 @@ export type LoadHtmlPrototypeOutput = z.infer<
 >;
 
 export const loadHtmlPrototypeRpc = defineRpc({
-  name: "html-prototype-annotator.load-prototype",
+  name: "paseo-annotator.load-prototype",
   input: loadHtmlPrototypeInputSchema,
   output: loadHtmlPrototypeOutputSchema,
 });
@@ -80,7 +80,7 @@ export type ReadPrototypeHtmlChunkOutput = z.infer<
 >;
 
 export const readPrototypeHtmlChunkRpc = defineRpc({
-  name: "html-prototype-annotator.read-prototype-chunk",
+  name: "paseo-annotator.read-prototype-chunk",
   input: readPrototypeHtmlChunkInputSchema,
   output: readPrototypeHtmlChunkOutputSchema,
 });
@@ -146,7 +146,7 @@ export type RenderMobilePrototypeOutput = z.infer<
 >;
 
 export const renderMobilePrototypeRpc = defineRpc({
-  name: "html-prototype-annotator.render-mobile-prototype",
+  name: "paseo-annotator.render-mobile-prototype",
   input: renderMobilePrototypeInputSchema,
   output: renderMobilePrototypeOutputSchema,
 });
@@ -177,7 +177,7 @@ export type SubmitPrototypeAnnotationsOutput = z.infer<
 >;
 
 export const submitPrototypeAnnotationsRpc = defineRpc({
-  name: "html-prototype-annotator.submit-annotations",
+  name: "paseo-annotator.submit-annotations",
   input: submitPrototypeAnnotationsInputSchema,
   output: submitPrototypeAnnotationsOutputSchema,
 });
@@ -214,7 +214,7 @@ export type BundledSkillsStatusOutput = z.infer<
 >;
 
 export const getBundledSkillsStatusRpc = defineRpc({
-  name: "html-prototype-annotator.get-bundled-skills-status",
+  name: "paseo-annotator.get-bundled-skills-status",
   input: z.object({}),
   output: bundledSkillsStatusOutputSchema,
 });
@@ -225,7 +225,7 @@ export const manageBundledSkillsInputSchema = z.object({
 });
 
 export const manageBundledSkillsRpc = defineRpc({
-  name: "html-prototype-annotator.manage-bundled-skills",
+  name: "paseo-annotator.manage-bundled-skills",
   input: manageBundledSkillsInputSchema,
   output: bundledSkillsStatusOutputSchema,
 });

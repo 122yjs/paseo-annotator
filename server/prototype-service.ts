@@ -247,7 +247,7 @@ export function getAnnotationSidecarPaths(resolvedHtmlPath: string): {
   if (/^https?:\/\//i.test(resolvedHtmlPath.trim())) {
     const paseoHome =
       process.env.PASEO_HOME?.trim() || join(homedir(), ".paseo");
-    const dir = join(paseoHome, "html-prototype-annotator", "url-annotations");
+    const dir = join(paseoHome, "paseo-annotator", "url-annotations");
     const display = extractPrototypeDisplayName(resolvedHtmlPath);
     const slug =
       display

@@ -39,6 +39,12 @@ import {
 } from "../server/prototype-service";
 import {
   assembleFullPrototypeHtml,
+  getBundledSkillsStatusRpc,
+  loadHtmlPrototypeRpc,
+  manageBundledSkillsRpc,
+  readPrototypeHtmlChunkRpc,
+  renderMobilePrototypeRpc,
+  submitPrototypeAnnotationsRpc,
   PROTOTYPE_HTML_CHUNK_CHARS,
 } from "../shared/rpc";
 import {
@@ -223,6 +229,21 @@ test("extracts multi-screen and fallback button/heading semantics cleanly", () =
   assert.deepEqual(sem.screens, ["Plan Picker", "Checkout Modal"]);
   assert.equal(sem.parts.includes("Upgrade CTA"), true);
   assert.equal(sem.parts.includes("Confirm Order"), true);
+});
+
+test("publishes all RPCs under the paseo-annotator manifest ID", () => {
+  const manifest = JSON.parse(readFileSync("paseo-plugin.json", "utf8"));
+  assert.equal(manifest.id, "paseo-annotator");
+  for (const rpc of [
+    loadHtmlPrototypeRpc,
+    readPrototypeHtmlChunkRpc,
+    renderMobilePrototypeRpc,
+    submitPrototypeAnnotationsRpc,
+    getBundledSkillsStatusRpc,
+    manageBundledSkillsRpc,
+  ]) {
+    assert.equal(rpc.name.split(".")[0], manifest.id);
+  }
 });
 
 test("registers cross-plugin bridge and injects prompt only into top-level controllers", () => {
@@ -662,7 +683,7 @@ test("installs and removes bundled frontend design skills while preserving pre-e
         join(
           claudeSkills,
           "frontend-design",
-          ".paseo-prototype-annotator-skill.json",
+          ".paseo-annotator-skill.json",
         ),
       ),
       false,

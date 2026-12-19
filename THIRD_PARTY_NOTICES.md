@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-`paseo-html-prototype-annotator` is licensed under the MIT License (see [LICENSE](./LICENSE)).
+`paseo-annotator` is licensed under the MIT License (see [LICENSE](./LICENSE)).
 
 This repository also bundles open-source agent skills under [`skills/`](./skills) under their respective permissive licenses:
 

@@ -1,16 +1,16 @@
 {
-  "name": "paseo-html-prototype-annotator",
+  "name": "paseo-annotator",
   "version": "1.0.2",
   "description": "Preview interactive HTML UI prototypes over Paseo without opening ports, drop visual pins or region boxes, and send structured Markdown feedback back to your agent.",
   "license": "MIT",
   "author": "badyoung",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/badyoung/html-prototype-annotator.git"
+    "url": "git+https://github.com/122yjs/html-prototype-annotator.git"
   },
-  "homepage": "https://github.com/badyoung/html-prototype-annotator#readme",
+  "homepage": "https://github.com/122yjs/html-prototype-annotator#readme",
   "bugs": {
-    "url": "https://github.com/badyoung/html-prototype-annotator/issues"
+    "url": "https://github.com/122yjs/html-prototype-annotator/issues"
   },
   "keywords": [
     "paseo",

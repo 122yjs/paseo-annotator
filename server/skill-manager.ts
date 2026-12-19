@@ -9,7 +9,7 @@ import {
   type BundledSkillStatusItem,
 } from "../shared/rpc";
 
-const PLUGIN_SKILL_MARKER = ".paseo-prototype-annotator-skill.json";
+const PLUGIN_SKILL_MARKER = ".paseo-annotator-skill.json";
 
 const SKILL_LICENSE_BY_ID: Readonly<Record<BundledDesignSkillId, string>> = {
   "html-prototype-craft": "MIT",
@@ -146,7 +146,7 @@ export async function manageBundledSkills(options: {
           join(destDir, PLUGIN_SKILL_MARKER),
           JSON.stringify(
             {
-              managedBy: "html-prototype-annotator",
+              managedBy: "paseo-annotator",
               skillId: id,
               installedAt: new Date().toISOString(),
             },

@@ -1,5 +1,5 @@
 {
-  "id": "html-prototype-annotator",
+  "id": "paseo-annotator",
   "name": "Prototype Annotator",
   "description": "Preview interactive HTML UI prototypes over Paseo without opening ports, drop visual pins or region boxes, and send structured Markdown feedback back to your agent.",
   "translations": {
