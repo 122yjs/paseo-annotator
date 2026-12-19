@@ -65,6 +65,7 @@ export function instrumentHtmlForWebAnnotator(
   }
   html.__paseo-mode-box, html.__paseo-mode-box * {
     cursor: crosshair !important;
+    touch-action: none !important;
     user-select: none !important;
     -webkit-user-select: none !important;
   }
@@ -367,26 +368,7 @@ export function instrumentHtmlForWebAnnotator(
   var TOKEN = ${safeTokenJson};
   var I18N = ${uiCopyJson};
 
-  // 1. Safe in-memory Web Storage shim inside sandbox="allow-scripts"
-  function makeMemStorage() {
-    var store = Object.create(null);
-    return {
-      getItem: function(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
-      setItem: function(k, v) { store[String(k)] = String(v); },
-      removeItem: function(k) { delete store[String(k)]; },
-      clear: function() { store = Object.create(null); },
-      key: function(i) { return Object.keys(store)[i] || null; },
-      get length() { return Object.keys(store).length; }
-    };
-  }
-  try {
-    var _ls = window.localStorage && window.localStorage.length;
-  } catch (_err) {
-    try { Object.defineProperty(window, "localStorage", { value: makeMemStorage(), configurable: true }); } catch (_e) {}
-    try { Object.defineProperty(window, "sessionStorage", { value: makeMemStorage(), configurable: true }); } catch (_e) {}
-  }
-
-  // 2. Graceful offline stub for legacy /api/annotations calls
+  // Graceful offline stub for legacy /api/annotations calls
   if (typeof window.fetch === "function") {
     var origFetch = window.fetch.bind(window);
     window.fetch = function(input, init) {

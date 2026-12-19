@@ -2,6 +2,8 @@ import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
 import {
   copyText,
+  HtmlFrame,
+  type HtmlFrameHandle,
   Icon,
   ScrollView,
   TextInput,
@@ -21,7 +23,7 @@ import {
 import {
   formatAnnotationsMarkdown,
   formatByteSize,
-  normalizePrototypeUrl,
+  prototypeRenderer,
   type AnnotationPin,
 } from "../shared/annotations";
 import { instrumentHtmlForWebAnnotator } from "../shared/html-instrumenter";
@@ -60,23 +62,6 @@ export type StageViewportPreset = "responsive" | "tablet" | "mobile";
 const INTERACT_SVG_ICON = {
   svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/><path d="M13.5 13.5L19 19"/></svg>`,
 };
-
-interface IframeDomNode {
-  contentWindow?: {
-    postMessage?: (message: unknown, targetOrigin: string) => void;
-  } | null;
-}
-
-interface WindowMessageBridge {
-  addEventListener?: (
-    type: string,
-    listener: (ev: { data?: unknown }) => void,
-  ) => void;
-  removeEventListener?: (
-    type: string,
-    listener: (ev: { data?: unknown }) => void,
-  ) => void;
-}
 
 function makePinId(): string {
   return `pin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -269,7 +254,7 @@ export function PrototypeAnnotatorWorkspace({
   const [error, setError] = useState<string | null>(null);
   const [proto, setProto] = useState<LoadHtmlPrototypeOutput | null>(null);
 
-  // Zero-port headless pipe snapshot for iOS / Android Native App
+  // Headless snapshots for URL prototypes
   const [mobileShot, setMobileShot] =
     useState<RenderMobilePrototypeOutput | null>(null);
   const [mobileRendering, setMobileRendering] = useState(false);
@@ -357,16 +342,14 @@ export function PrototypeAnnotatorWorkspace({
     () => `tok-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 9)}`,
     [rawPath],
   );
-  const iframeRef = useRef<IframeDomNode | null>(null);
+  const frameRef = useRef<HtmlFrameHandle | null>(null);
+  const [frameFailed, setFrameFailed] = useState(false);
 
   const isNarrowLayout = compact || winWidth < 900;
   const darkTheme = isDarkSurface(theme.colors.surface0);
   const canvasBackdrop = darkTheme ? "#0D1017" : "#EEF1F4";
 
-  const isUrlSource = proto
-    ? proto.sourceKind === "url"
-    : Boolean(normalizePrototypeUrl(rawPath));
-  const useSnapshotMode = platform !== "web" || isUrlSource;
+  const useSnapshotMode = prototypeRenderer(rawPath, proto?.sourceKind) === "snapshot";
 
   const fallbackStageW =
     platform === "web"
@@ -406,6 +389,7 @@ export function PrototypeAnnotatorWorkspace({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setFrameFailed(false);
     setProto(null);
     showMobileShot(null);
     mobileGenRef.current += 1;
@@ -413,18 +397,15 @@ export function PrototypeAnnotatorWorkspace({
 
     void (async () => {
       try {
-        const willLikelyUseSnapshot =
-          platform !== "web" || Boolean(normalizePrototypeUrl(trimmed));
         const loaded = await loadPrototype({
           rawPath: trimmed,
           cwd: cwd ?? null,
-          omitHtml: willLikelyUseSnapshot,
+          omitHtml: prototypeRenderer(trimmed) === "snapshot",
           maxInlineChars: PROTOTYPE_HTML_CHUNK_CHARS,
         });
         if (cancelled) return;
 
-        const needsSnapshot =
-          platform !== "web" || loaded.sourceKind === "url";
+        const needsSnapshot = prototypeRenderer(trimmed, loaded.sourceKind) === "snapshot";
 
         let finalProto = loaded;
         if (!needsSnapshot && !loaded.htmlComplete) {
@@ -551,114 +532,95 @@ export function PrototypeAnnotatorWorkspace({
     return instrumentHtmlForWebAnnotator(proto.bundledHtml, bridgeToken, locale);
   }, [proto?.bundledHtml, useSnapshotMode, bridgeToken, locale]);
 
-  // Web/Desktop postMessage listener
-  useEffect(() => {
-    if (platform !== "web") return;
-    const win = globalThis as unknown as WindowMessageBridge;
-    if (typeof win.addEventListener !== "function") return;
-
-    const handleMessage = (ev: { data?: unknown }) => {
-      const d = ev?.data as Record<string, unknown> | undefined;
-      if (!d || d.source !== "paseo-proto-frame" || d.token !== bridgeToken) {
-        return;
-      }
-      if (d.type === "ready") {
-        setFrameReadyCount((c) => c + 1);
-        return;
-      }
-      if (
-        d.type === "set-mode" &&
-        (d.mode === "interact" || d.mode === "pin" || d.mode === "box")
-      ) {
-        setMode(d.mode);
-        return;
-      }
-      if (d.type === "select-pin" && typeof d.id === "string") {
-        setActivePinId(d.id);
-        return;
-      }
-      if (
-        d.type === "update-pin-note" &&
-        typeof d.id === "string" &&
-        typeof d.note === "string"
-      ) {
-        const targetId = d.id;
-        const nextNote = d.note;
-        setPins((prev) =>
-          prev.map((p) =>
-            p.id === targetId
-              ? { ...p, note: nextNote, sentAt: undefined }
-              : p,
-          ),
-        );
-        return;
-      }
-      if (d.type === "delete-pin" && typeof d.id === "string") {
-        const targetId = d.id;
-        setPins((prev) => {
-          const next = prev.filter((p) => p.id !== targetId);
-          setActivePinId((cur) =>
-            cur === targetId ? (next[next.length - 1]?.id ?? null) : cur,
-          );
-          return next;
-        });
-        return;
-      }
-      if (d.type === "add-pin" && d.draft && typeof d.draft === "object") {
-        const rawDraft = d.draft as Partial<AnnotationPin>;
-        const newPin: AnnotationPin = {
-          id: makePinId(),
-          kind: rawDraft.kind === "box" ? "box" : "pin",
-          screen: String(
-            rawDraft.screen || proto?.title || t("studio.defaultScreen"),
-          ),
-          part: String(rawDraft.part || t("studio.defaultElement")),
-          selector: rawDraft.selector ? String(rawDraft.selector) : undefined,
-          domPath: rawDraft.domPath ? String(rawDraft.domPath) : undefined,
-          textSnippet: rawDraft.textSnippet
-            ? String(rawDraft.textSnippet)
-            : undefined,
-          xPct: clampPct(Number(rawDraft.xPct ?? 50)),
-          yPct: clampPct(Number(rawDraft.yPct ?? 50)),
-          wPct:
-            rawDraft.kind === "box" && rawDraft.wPct !== undefined
-              ? clampPct(Number(rawDraft.wPct))
-              : undefined,
-          hPct:
-            rawDraft.kind === "box" && rawDraft.hPct !== undefined
-              ? clampPct(Number(rawDraft.hPct))
-              : undefined,
-          note: "",
-        };
-        setPins((prev) => [...prev, newPin]);
-        setActivePinId(newPin.id);
-      }
-    };
-
-    win.addEventListener("message", handleMessage);
-    return () => {
-      win.removeEventListener?.("message", handleMessage);
-    };
-  }, [platform, bridgeToken, proto?.title]);
-
-  useEffect(() => {
-    if (platform !== "web") return;
-    const contentWin = iframeRef.current?.contentWindow;
-    if (contentWin && typeof contentWin.postMessage === "function") {
-      contentWin.postMessage(
-        {
-          source: "paseo-proto-host",
-          token: bridgeToken,
-          type: "sync-state",
-          mode,
-          cleanChrome,
-          pins,
-          activePinId,
-        },
-        "*",
-      );
+  const handleFrameMessage = (message: unknown) => {
+    const d = message as Record<string, unknown> | undefined;
+    if (!d || d.source !== "paseo-proto-frame" || d.token !== bridgeToken) {
+      return;
     }
-  }, [platform, bridgeToken, mode, cleanChrome, pins, activePinId, frameReadyCount]);
+    if (d.type === "ready") {
+      setFrameReadyCount((c) => c + 1);
+      return;
+    }
+    if (
+      d.type === "set-mode" &&
+      (d.mode === "interact" || d.mode === "pin" || d.mode === "box")
+    ) {
+      setMode(d.mode);
+      return;
+    }
+    if (d.type === "select-pin" && typeof d.id === "string") {
+      setActivePinId(d.id);
+      return;
+    }
+    if (
+      d.type === "update-pin-note" &&
+      typeof d.id === "string" &&
+      typeof d.note === "string"
+    ) {
+      const targetId = d.id;
+      const nextNote = d.note;
+      setPins((prev) =>
+        prev.map((p) =>
+          p.id === targetId
+            ? { ...p, note: nextNote, sentAt: undefined }
+            : p,
+        ),
+      );
+      return;
+    }
+    if (d.type === "delete-pin" && typeof d.id === "string") {
+      const targetId = d.id;
+      setPins((prev) => {
+        const next = prev.filter((p) => p.id !== targetId);
+        setActivePinId((cur) =>
+          cur === targetId ? (next[next.length - 1]?.id ?? null) : cur,
+        );
+        return next;
+      });
+      return;
+    }
+    if (d.type === "add-pin" && d.draft && typeof d.draft === "object") {
+      const rawDraft = d.draft as Partial<AnnotationPin>;
+      const newPin: AnnotationPin = {
+        id: makePinId(),
+        kind: rawDraft.kind === "box" ? "box" : "pin",
+        screen: String(
+          rawDraft.screen || proto?.title || t("studio.defaultScreen"),
+        ),
+        part: String(rawDraft.part || t("studio.defaultElement")),
+        selector: rawDraft.selector ? String(rawDraft.selector) : undefined,
+        domPath: rawDraft.domPath ? String(rawDraft.domPath) : undefined,
+        textSnippet: rawDraft.textSnippet
+          ? String(rawDraft.textSnippet)
+          : undefined,
+        xPct: clampPct(Number(rawDraft.xPct ?? 50)),
+        yPct: clampPct(Number(rawDraft.yPct ?? 50)),
+        wPct:
+          rawDraft.kind === "box" && rawDraft.wPct !== undefined
+            ? clampPct(Number(rawDraft.wPct))
+            : undefined,
+        hPct:
+          rawDraft.kind === "box" && rawDraft.hPct !== undefined
+            ? clampPct(Number(rawDraft.hPct))
+            : undefined,
+        note: "",
+      };
+      setPins((prev) => [...prev, newPin]);
+      setActivePinId(newPin.id);
+    }
+  };
+
+  useEffect(() => {
+    frameRef.current?.postMessage({
+      source: "paseo-proto-host",
+      token: bridgeToken,
+      type: "sync-state",
+      mode,
+      cleanChrome,
+      pins,
+      activePinId,
+    });
+  }, [bridgeToken, mode, cleanChrome, pins, activePinId, frameReadyCount]);
 
   const activePinIndex = useMemo(
     () => pins.findIndex((p) => p.id === activePinId),
@@ -1432,7 +1394,7 @@ export function PrototypeAnnotatorWorkspace({
             </View>
           ) : null}
 
-          {platform === "web" && !compact && !isUrlSource ? (
+          {platform === "web" && !compact && !useSnapshotMode ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={t("studio.cleanChromeA11y")}
@@ -1497,7 +1459,7 @@ export function PrototypeAnnotatorWorkspace({
                 void handleCopyMarkdown();
               })
             : null}
-          {!compact && proto && !isUrlSource
+          {!compact && proto && !useSnapshotMode
             ? renderIconButton(
                 "Download",
                 t("studio.downloadHtml", { size: formatByteSize(proto.byteSize) }),
@@ -1768,7 +1730,7 @@ export function PrototypeAnnotatorWorkspace({
                   : t("studio.loadingWeb")}
               </Text>
             </View>
-          ) : error || !proto ? (
+          ) : error || frameFailed || !proto ? (
             <View
               style={{
                 alignItems: "center",
@@ -1790,12 +1752,12 @@ export function PrototypeAnnotatorWorkspace({
                   textAlign: "center",
                 }}
               >
-                {error || t("studio.selectFile")}
+                {frameFailed ? t("studio.frameFailed") : error || t("studio.selectFile")}
               </Text>
-              {onChangePath ? (
+              {frameFailed || onChangePath ? (
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setPathPickerOpen(true)}
+                  onPress={() => frameFailed ? setFrameFailed(false) : setPathPickerOpen(true)}
                   style={({ pressed }) => ({
                     height: 32,
                     paddingHorizontal: 14,
@@ -1815,7 +1777,7 @@ export function PrototypeAnnotatorWorkspace({
                       color: theme.colors.foreground,
                     }}
                   >
-                    {t("studio.switchPath")}
+                    {frameFailed ? t("studio.reloadFrame") : t("studio.switchPath")}
                   </Text>
                 </Pressable>
               ) : null}
@@ -1833,21 +1795,15 @@ export function PrototypeAnnotatorWorkspace({
                 overflow: "hidden",
               }}
             >
-              {createElement("iframe", {
-                ref: iframeRef,
-                title: proto.title || proto.fileName,
-                srcDoc: instrumentedHtml,
-                sandbox: "allow-scripts",
-                referrerPolicy: "no-referrer",
-                onLoad: () => setFrameReadyCount((c) => c + 1),
-                style: {
-                  width: "100%",
-                  height: "100%",
-                  border: "none",
-                  display: "block",
-                  backgroundColor: "#FFFFFF",
-                },
-              })}
+              <HtmlFrame
+                ref={frameRef}
+                html={instrumentedHtml}
+                fill
+                onMessage={handleFrameMessage}
+                onError={(event) => {
+                  if (event.type === "load") setFrameFailed(true);
+                }}
+              />
             </View>
           ) : mobileShot ? (
             <View

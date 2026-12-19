@@ -31,7 +31,7 @@ paseo plugin add badyoung/html-prototype-annotator
 paseo plugin add git:badyoung/html-prototype-annotator
 ```
 
-Requires **Paseo `>= 0.14.0`** on macOS, Linux, or Windows. Zero runtime npm dependencies.
+Requires **Paseo `>= 0.22.0`** on macOS, Linux, or Windows. Zero runtime npm dependencies.
 
 ## Usage
 
@@ -73,9 +73,9 @@ See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream attributions
 
 ## Security & Privacy Model
 
-- **Sandboxed Web/Desktop frame**: prototypes render inside `<iframe sandbox="allow-scripts">` (opaque origin, no host DOM or storage access) communicating solely via token-authenticated `postMessage`.
+- **Sandboxed HTML files**: Paseo’s `HtmlFrame` runs the bundled document on web, desktop, iOS and Android with in-memory storage and no external network access by default.
 - **Symlink-safe asset bundling**: relative CSS and image inlining resolves `realpath` on both the asset and parent directory ceiling to prevent symlink traversal outside the prototype folder.
-- **Isolated headless mobile snapshots**: iOS/Android snapshot rendering spawns a local Chrome/Chromium/Edge/Playwright binary over `--remote-debugging-pipe` (zero TCP ports) using a disposable `--user-data-dir` cleaned up on exit—never touching your personal browser profile.
+- **Isolated URL snapshots**: opening an HTTP(S) URL spawns a local Chrome/Chromium/Edge/Playwright binary over `--remote-debugging-pipe` (zero TCP ports) using a disposable `--user-data-dir` cleaned up on exit—never touching your personal browser profile.
 
 ## Development
 

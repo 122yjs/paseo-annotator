@@ -21,6 +21,7 @@ import {
   formatAnnotationsMarkdown,
   normalizePrototypeUrl,
   parsePrototypeFeedbackMessage,
+  prototypeRenderer,
 } from "../shared/annotations";
 import {
   getHtmlPrototypeBridge,
@@ -101,6 +102,7 @@ test("bundles local relative CSS & images, extracts data-screen/data-part, instr
     );
 
     const loaded = await loadHtmlPrototype({ rawPath: `file://${htmlPath}` });
+    assert.equal(prototypeRenderer(htmlPath, loaded.sourceKind), "html-frame");
     assert.equal(loaded.title, "大厅改版原型");
     assert.deepEqual(loaded.semanticScreens, ["首页语音台"]);
     assert.equal(loaded.semanticParts.includes("主录音按钮"), true);
@@ -497,7 +499,7 @@ test("captures the settled frame when a tap starts a delayed entrance animation"
   }
 });
 
-test("switches sandboxed iframe from interact to pin mode via contentWindow.postMessage and pins elements despite pointerup innerHTML re-renders", async (t) => {
+test("pins elements despite pointerup re-renders under HtmlFrame sandbox, CSP and in-memory storage", async (t) => {
   if (!discoverHeadlessBrowserBinary()) {
     t.skip("No local headless browser installed");
     return;
@@ -510,10 +512,11 @@ test("switches sandboxed iframe from interact to pin mode via contentWindow.post
         "<style>body{margin:0;padding:10px;} .phone{width:360px;height:420px;overflow:hidden;position:relative;background:#111;color:#fff;}</style>",
         "</head><body>",
         "<div id=\"phone\" class=\"phone\" data-screen=\"语音台·深色·idle\">",
-        "  <button id=\"pad\" data-part=\"主语音按住区\" style=\"width:240px;height:90px;margin:20px;\">按住说话</button>",
+        "  <button id=\"pad\" data-part=\"pending\" style=\"width:240px;height:90px;margin:20px;\">按住说话</button>",
         "</div>",
         "<script>",
         "const phone = document.getElementById('phone');",
+        "document.getElementById('pad').dataset.part = localStorage.getItem('part') + sessionStorage.getItem('suffix');",
         "phone.addEventListener('pointerup', () => {",
         "  phone.dataset.screen = '语音台·浅色·free';",
         "  phone.innerHTML = '<button id=\"pad\" data-part=\"主语音按住区\" style=\"width:240px;height:90px;margin:20px;\">重绘后按住区</button>';",
@@ -524,7 +527,14 @@ test("switches sandboxed iframe from interact to pin mode via contentWindow.post
       "tok-iframe-e2e",
     );
 
+    // HtmlFrame installs its CSP and storage before running the supplied HTML.
     const escapedSrcDoc = innerProto
+      .replace("<head>", `<head>
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+        <script>
+          Object.defineProperty(window, "localStorage", { value: { getItem: () => "主语音" }, configurable: true });
+          Object.defineProperty(window, "sessionStorage", { value: { getItem: () => "按住区" }, configurable: true });
+        </script>`)
       .replace(/&/g, "&amp;")
       .replace(/"/g, "&quot;");
 
@@ -893,7 +903,7 @@ test("formats structured <prototype-feedback> with DOM path, parses both new and
   }
 });
 
-test("streams 9.5 MB Base64-heavy HTML prototypes in Relay-safe chunks and skips HTML transfer on mobile omitHtml", async () => {
+test("streams 9.5 MB Base64-heavy HTML prototypes in Relay-safe chunks and skips HTML transfer with omitHtml", async () => {
   const root = mkdtempSync(join(tmpdir(), "html-proto-9mb-"));
   try {
     const htmlPath = join(root, "animated-webp-9mb.html");
@@ -1103,6 +1113,7 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
     }
     const bareTarget = `127.0.0.1:${addr.port}`;
     const loaded = await loadHtmlPrototype({ rawPath: bareTarget });
+    assert.equal(prototypeRenderer(bareTarget, loaded.sourceKind), "snapshot");
     assert.equal(loaded.sourceKind, "url");
     assert.equal(loaded.resolvedPath, `http://127.0.0.1:${addr.port}/`);
     assert.equal(loaded.fileName, `127.0.0.1:${addr.port}`);

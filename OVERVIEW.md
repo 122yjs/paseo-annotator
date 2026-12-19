@@ -16,10 +16,10 @@ Press **Send to agent** (or **Approve** when no changes are needed) to save your
 
 ## Setup
 
-Requires Paseo 0.14.0 or later on macOS, Linux, or Windows. No accounts, API keys, or external services are needed.
+Requires Paseo 0.22.0 or later on macOS, Linux, or Windows. No accounts, API keys, or external services are needed.
 
-- **Web and desktop clients** render prototypes directly inside a sandboxed `iframe` (`sandbox="allow-scripts"`) with no extra host software.
-- **iOS and Android native clients** render high-DPI interactive snapshots and DOM hitboxes through a local headless browser over `--remote-debugging-pipe` (zero listening ports). Install Google Chrome, Chromium, Microsoft Edge, Brave, or Playwright's headless shell on the daemon host, or set a custom executable path in **Settings → Plugins → Prototype Annotator**. The plugin never downloads or installs a browser automatically.
+- **HTML files** run directly in Paseo’s sandboxed `HtmlFrame` on web, desktop, iOS and Android.
+- **HTTP(S) URLs** use high-DPI interactive snapshots and DOM hitboxes through a local headless browser over `--remote-debugging-pipe` (zero listening ports). Install Google Chrome, Chromium, Microsoft Edge, Brave, or Playwright's headless shell on the daemon host, or set a custom executable path in **Settings → Plugins → Prototype Annotator**. The plugin never downloads or installs a browser automatically.
 
 ## Capabilities, data access, and limits
 
@@ -27,4 +27,4 @@ Requires Paseo 0.14.0 or later on macOS, Linux, or Windows. No accounts, API key
 - **Settings**: choose the default canvas mode (**Interact**, **Drop pins**, or **Box region**), toggle automatic prototype-authoring guidance for top-level agents, copy an `AGENTS.md` snippet, or configure a custom browser binary path.
 - **Filesystem access**: reads only the `.html`/`.htm` file you open plus relative CSS and image files within its parent directory (resolving symlinks to block outside traversal, up to 64 MB HTML, 16 MB per local asset, and 64 MB bundled total, streamed in 1.5 MB chunks over Paseo RPC). Saving or submitting writes `<prototype-dir>/.annotations/<name>.annotations.json` and `.annotations.md` so drafts reload automatically. Clicking **Install** under Bundled frontend design skills copies selected `SKILL.md` folders into `~/.agents/skills` and `~/.claude/skills` with a plugin ownership marker so **Remove** deletes only plugin-installed folders.
 - **Agent providers**: when you submit feedback to an agent, the generated `<prototype-feedback>` summary (file path, screen and part labels, DOM path, visible text snippet, pin coordinates, and your notes) is sent as a prompt to that session's configured provider. When automatic agent guidance is enabled in settings, a short formatting note is appended to top-level agent prompts.
-- **Limits**: external CDN scripts or fonts inside a prototype still depend on the client device's network access; self-contained HTML/CSS/JS prototypes work offline. Mobile touch interaction dispatches taps, vertical inner-scroll swipes, and region selection through full-stage headless snapshots rather than continuous 60 fps drag streaming.
+- **Limits**: bundle scripts, fonts and styles locally in the HTML file. The default frame policy blocks external network requests. URL interactions use snapshots, so continuous dragging is limited.

@@ -56,6 +56,14 @@ function isDisallowedPrototypeHostname(hostname: string): boolean {
   return false;
 }
 
+export function prototypeRenderer(
+  rawPath: string,
+  sourceKind?: "file" | "url",
+): "html-frame" | "snapshot" {
+  const kind = sourceKind ?? (normalizePrototypeUrl(rawPath) ? "url" : "file");
+  return kind === "url" ? "snapshot" : "html-frame";
+}
+
 export function normalizePrototypeUrl(rawInput: string): string | null {
   const trimmed = rawInput.trim().replace(/^<|>$/g, "");
   if (!trimmed || trimmed.includes("\0") || /\s/.test(trimmed)) return null;
