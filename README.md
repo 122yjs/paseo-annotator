@@ -28,7 +28,7 @@ paseo plugin install "$PWD"
 paseo plugin reload paseo-annotator
 ```
 
-Requires **Paseo `>= 0.22.0`** on macOS, Linux, or Windows. Zero runtime npm dependencies.
+Requires **Paseo `>= 0.20.0`** on macOS, Linux, or Windows. Zero runtime npm dependencies.
 
 ## Usage
 

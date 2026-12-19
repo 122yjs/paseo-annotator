@@ -19,6 +19,6 @@
     "assets/workflow-overview.png"
   ],
   "requirements": {
-    "paseo": ">=0.22.0"
+    "paseo": ">=0.20.0"
   }
 }

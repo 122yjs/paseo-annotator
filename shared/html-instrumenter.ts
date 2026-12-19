@@ -368,6 +368,35 @@ export function instrumentHtmlForWebAnnotator(
   var TOKEN = ${safeTokenJson};
   var I18N = ${uiCopyJson};
 
+  // Safe in-memory Web Storage fallback for Paseo 0.20-0.21 frames (0.22+ provides its own)
+  function makeMemStorage() {
+    var store = Object.create(null);
+    return {
+      getItem: function(k) { return Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null; },
+      setItem: function(k, v) { store[String(k)] = String(v); },
+      removeItem: function(k) { delete store[k]; },
+      clear: function() { store = Object.create(null); },
+      key: function(i) { return Object.keys(store)[i] || null; },
+      get length() { return Object.keys(store).length; }
+    };
+  }
+  function hasWorkingStorage(prop) {
+    try {
+      var s = window[prop];
+      if (!s || typeof s.getItem !== "function") return false;
+      s.getItem("__paseo_storage_probe__");
+      return true;
+    } catch (_err) {
+      return false;
+    }
+  }
+  if (!hasWorkingStorage("localStorage")) {
+    try { Object.defineProperty(window, "localStorage", { value: makeMemStorage(), configurable: true }); } catch (_e) {}
+  }
+  if (!hasWorkingStorage("sessionStorage")) {
+    try { Object.defineProperty(window, "sessionStorage", { value: makeMemStorage(), configurable: true }); } catch (_e) {}
+  }
+
   // Graceful offline stub for legacy /api/annotations calls
   if (typeof window.fetch === "function") {
     var origFetch = window.fetch.bind(window);

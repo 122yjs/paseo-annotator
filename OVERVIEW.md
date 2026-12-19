@@ -16,7 +16,7 @@ Press **Send to agent** (or **Approve** when no changes are needed) to save your
 
 ## Setup
 
-Requires Paseo 0.22.0 or later on macOS, Linux, or Windows. No accounts, API keys, or external services are needed.
+Requires Paseo 0.20.0 or later on macOS, Linux, or Windows. No accounts, API keys, or external services are needed.
 
 - **HTML files** run directly in Paseo’s sandboxed `HtmlFrame` on web, desktop, iOS and Android.
 - **HTTP(S) URLs** use high-DPI interactive snapshots and DOM hitboxes through a local headless browser over `--remote-debugging-pipe` (zero listening ports). Install Google Chrome, Chromium, Microsoft Edge, Brave, or Playwright's headless shell on the daemon host, or set a custom executable path in **Settings → Plugins → Prototype Annotator**. The plugin never downloads or installs a browser automatically.

@@ -26,7 +26,7 @@ paseo plugin install "$PWD"
 paseo plugin reload paseo-annotator
 ```
 
-环境要求：**Paseo `>= 0.22.0`**（支持 macOS / Linux / Windows 守护进程，零运行时第三方 npm 依赖）。
+环境要求：**Paseo `>= 0.20.0`**（支持 macOS / Linux / Windows 守护进程，零运行时第三方 npm 依赖）。
 
 ## 本地开发与校验
 

@@ -16,7 +16,7 @@ HTML 原型审稿与标注（Prototype Annotator）让你无需启动任何本�
 
 ## 环境要求与设置
 
-支持运行在 macOS、Linux 或 Windows 上的 Paseo 0.22.0 及以上版本，无需注册账号或配置密钥。
+支持运行在 macOS、Linux 或 Windows 上的 Paseo 0.20.0 及以上版本，无需注册账号或配置密钥。
 
 - **HTML 文件**在桌面端、Web、iOS 和 Android 上均由 Paseo 的沙箱组件 `HtmlFrame` 直接运行。
 - **HTTP(S) 网址**通过宿主机本地无头浏览器的 `--remote-debugging-pipe` 管道（零监听端口、独立临时 Profile 隔离）生成高清快照与控件热区。只需宿主机装有 Chrome、Chromium、Edge、Brave 或 Playwright 无头内核即可（也可在 **设置 → 插件 → HTML 原型审稿与标注** 中指定浏览器路径）；插件绝不会在后台自动下载或安装浏览器。
