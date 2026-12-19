@@ -13,7 +13,7 @@
 3. **语义锚定与手机全画幅适配**：自动提取外层 `data-screen` 画板名、`data-part` 控件语义、DOM 层级路径与可见文案摘要，支持局部滚动容器锚定及手机端 `100vh` 全画幅显示与当前激活画板图钉过滤。
 4. **草稿落盘 + `<prototype-feedback>` 聊天卡片**：自动在 `<原型目录>/.annotations/` 下持久化 `.annotations.json` 与 `.annotations.md`，多轮提交自动去重仅发新增/修改批注，并在桌面与手机聊天时间线直接渲染可折叠的格式化批注卡片。
 5. **原生中英双语切换**：随 Paseo 客户端语言自动切换英文与简体中文界面及回传 Markdown 语言。
-6. **内置 5 套主流前端与交互原型设计 Skill**：随包附带 `html-prototype-craft`、`frontend-design`（Anthropic Apache-2.0）、`baseline-ui`、`fixing-accessibility` 与 `fixing-motion-performance`（MIT），支持在插件设置页一键安装/卸载（自动保护已有同名技能），或直接运行 `npx skills add 122yjs/html-prototype-annotator`。
+6. **内置 5 套主流前端与交互原型设计 Skill**：随包附带 `html-prototype-craft`、`frontend-design`（Anthropic Apache-2.0）、`baseline-ui`、`fixing-accessibility` 与 `fixing-motion-performance`（MIT），支持在插件设置页一键安装/卸载（自动保护已有同名技能），或直接运行 `npx skills add 122yjs/paseo-annotator`。
 
 ![端到端审稿工作流](./assets/workflow-overview.png)
 

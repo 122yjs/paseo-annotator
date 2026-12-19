@@ -63,7 +63,7 @@ Prototype Annotator bundles five pure-Markdown skills under [`skills/`](./skills
 Install or remove them in one click from **Settings → Plugins → Prototype Annotator** (existing externally installed skills are automatically preserved), or install via the standard `skills` CLI:
 
 ```bash
-npx skills add 122yjs/html-prototype-annotator
+npx skills add 122yjs/paseo-annotator
 ```
 
 See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream attributions.

@@ -6,11 +6,11 @@
   "author": "badyoung",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/122yjs/html-prototype-annotator.git"
+    "url": "git+https://github.com/122yjs/paseo-annotator.git"
   },
-  "homepage": "https://github.com/122yjs/html-prototype-annotator#readme",
+  "homepage": "https://github.com/122yjs/paseo-annotator#readme",
   "bugs": {
-    "url": "https://github.com/122yjs/html-prototype-annotator/issues"
+    "url": "https://github.com/122yjs/paseo-annotator/issues"
   },
   "keywords": [
     "paseo",
