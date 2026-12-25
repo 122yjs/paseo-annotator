@@ -181,7 +181,10 @@ async function readBoundedLocalAsset(
   const realAssetPath = await realpath(candidate);
   if (!isStrictSubPath(realAssetPath, canonicalHtmlDir)) return null;
 
-  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const openFlags =
+    constants.O_RDONLY |
+    (constants.O_NOFOLLOW ?? 0) |
+    (constants.O_NONBLOCK ?? 0);
   const handle = await open(realAssetPath, openFlags);
   try {
     const st = await handle.stat();
