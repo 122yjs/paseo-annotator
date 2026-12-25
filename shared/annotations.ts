@@ -40,17 +40,24 @@ export function isHttpPrototypeTarget(rawInput: string): boolean {
 }
 
 function isDisallowedPrototypeHostname(hostname: string): boolean {
-  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!host) return true;
   if (
     host === "0.0.0.0" ||
+    host === "::ffff:0:0" ||
+    host === "::ffff:0.0.0.0" ||
     host === "::" ||
     host === "metadata" ||
     host === "metadata.google.internal"
   ) {
     return true;
   }
-  if (host.startsWith("169.254.") || host.startsWith("fe80:")) {
+  if (
+    host.startsWith("169.254.") ||
+    host.startsWith("::ffff:a9fe:") ||
+    host.startsWith("::ffff:169.254.") ||
+    host.startsWith("fe80:")
+  ) {
     return true;
   }
   return false;

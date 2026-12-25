@@ -1124,6 +1124,10 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
   );
   assert.equal(normalizePrototypeUrl("http://169.254.169.254/latest/meta-data"), null);
   assert.equal(normalizePrototypeUrl("http://0.0.0.0:3000"), null);
+  assert.equal(normalizePrototypeUrl("http://[::ffff:169.254.169.254]/"), null);
+  assert.equal(normalizePrototypeUrl("http://[::ffff:0.0.0.0]/"), null);
+  assert.equal(normalizePrototypeUrl("http://metadata.google.internal./"), null);
+  assert.equal(normalizePrototypeUrl("http://metadata./"), null);
   assert.equal(normalizePrototypeUrl("/tmp/local.html"), null);
 
   const prevPaseoHome = process.env.PASEO_HOME;

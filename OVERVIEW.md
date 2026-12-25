@@ -27,7 +27,7 @@ Requires Paseo 0.20.0 or later on macOS, Linux, or Windows. No accounts, API key
 
 When you open a URL, the plugin starts a local headless browser subprocess. It loads the page and its resources over **the daemon host’s network**, so `localhost` refers to that host. The browser uses a temporary profile and communicates over `--remote-debugging-pipe` with zero listening ports. On Linux, the browser runs without its sandbox when started as root or on retry after a failed sandboxed launch. Only open trusted URLs.
 
-For the submitted URL, `shared/annotations.ts` blocks wildcard addresses `0.0.0.0` and `::`, link-local prefixes `169.254.*` and `fe80:*`, and cloud metadata hostnames `metadata` and `metadata.google.internal`. This hostname check does not cover DNS results or subsequent redirects.
+For the submitted URL, `shared/annotations.ts` blocks wildcard addresses `0.0.0.0` and `::`, link-local prefixes `169.254.*` and `fe80:*`, and cloud metadata hostnames `metadata` and `metadata.google.internal`, including trailing-dot hostnames and IPv4-mapped IPv6 forms of the blocked IPv4 addresses. This hostname check does not cover DNS results or subsequent redirects.
 
 ## Capabilities, data access, and limits
 
