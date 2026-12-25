@@ -1,25 +1,31 @@
-# Prototype Annotator · HTML 原型审稿与标注
+# UI 精准标注
 
 [English](./README.md)
 
-**Prototype Annotator**（`paseo-annotator`）是一款面向 [Paseo](https://paseo.sh) 的开源交互式 HTML 原型审稿与视觉打标插件：无需启动任何本地 HTTP 端口或内网穿透，直接预览 Agent 生成的 `.html` 界面原型、测试真实点击/弹窗交互、插入水滴图钉或框选区域，并一键将结构化 Markdown 修改意见打回当前会话。
+**UI 精准标注**（`paseo-annotator`）是 [Paseo](https://paseo.sh) 的开源界面审阅插件。它通过 Paseo 原生 `HtmlFrame` 预览交互式 HTML 文件，也能对本地或公开的 HTTP(S) 页面生成交互快照。你可以添加图钉或框选区域，再把结构化反馈发送到当前 Agent 会话。
 
-![Prototype Annotator 海报首图](./assets/hero.png)
+本项目基于 [badyoung/html-prototype-annotator v1.0.2](https://github.com/badyoung/html-prototype-annotator/tree/v1.0.2)，沿用 MIT 许可证。此分支加入了 Paseo 原生 `HtmlFrame` 预览、实时 HTTP(S) 页面快照和韩语本地化。
+
+![UI 精准标注 海报首图](./assets/hero.png)
 
 ## 核心特性
 
 1. **零额外端口跨端分片直连**：服务端读取 `.html`/`.htm` 并自动内联相对引用的 `<link rel="stylesheet">` 与 `<img>` 静态资源（经 `realpath` 防护软链越界，支持最高 64 MB 大体积内嵌媒体原型按 1.5 MB 分片流式传输），跨桌面端、Web 端、Paseo Relay、Tunnel、Tailscale 及 iOS/Android 手机端即点即用。
 2. **先交互体验，再精准插针**：默认以「交互点击」态打开（标注层全程 `pointer-events: none` 透传手势），先直接点击测试 Tab、抽屉、弹窗、内嵌滚动列表与上下切页手势；随时切换「点按标注」或「框选区域」（支持按住 `Option`/`Alt` 临时穿透点击底层按钮）。
 3. **语义锚定与手机全画幅适配**：自动提取外层 `data-screen` 画板名、`data-part` 控件语义、DOM 层级路径与可见文案摘要，支持局部滚动容器锚定及手机端 `100vh` 全画幅显示与当前激活画板图钉过滤。
-4. **草稿落盘 + `<prototype-feedback>` 聊天卡片**：自动在 `<原型目录>/.annotations/` 下持久化 `.annotations.json` 与 `.annotations.md`，多轮提交自动去重仅发新增/修改批注，并在桌面与手机聊天时间线直接渲染可折叠的格式化批注卡片。
-5. **原生中英双语切换**：随 Paseo 客户端语言自动切换英文与简体中文界面及回传 Markdown 语言。
+4. **草稿落盘 + `<prototype-feedback>` 聊天卡片**：自动在 `<原型目录>/.annotations/`（HTML 文件）或 `$PASEO_HOME/paseo-annotator/url-annotations/`（网址）下保存 `.annotations.json` 与 `.annotations.md`，多轮提交自动去重仅发新增/修改批注，并在桌面与手机聊天时间线直接渲染可折叠的格式化批注卡片。
+5. **三语支持**：界面和反馈支持英语（`en`）、韩语（`ko`）和简体中文（`zh-CN`）。
 6. **内置 5 套主流前端与交互原型设计 Skill**：随包附带 `html-prototype-craft`、`frontend-design`（Anthropic Apache-2.0）、`baseline-ui`、`fixing-accessibility` 与 `fixing-motion-performance`（MIT），支持在插件设置页一键安装/卸载（自动保护已有同名技能），或直接运行 `npx skills add 122yjs/paseo-annotator`。
-
-![端到端审稿工作流](./assets/workflow-overview.png)
 
 ## 安装方式
 
-在当前版本的源码目录下运行：
+从公开 Git 仓库安装：
+
+```bash
+paseo plugin add git:122yjs/paseo-annotator
+```
+
+本地开发时，在检出的源码目录中运行：
 
 ```bash
 paseo plugin install "$PWD"
@@ -27,6 +33,12 @@ paseo plugin reload paseo-annotator
 ```
 
 环境要求：**Paseo `>= 0.20.0`**（支持 macOS / Linux / Windows 守护进程，零运行时第三方 npm 依赖）。
+
+## 安全与隐私
+
+- **HTML 文件**：通过 Paseo 原生 `HtmlFrame` 预览，默认禁止外部网络请求。
+- **URL 快照**：在原型工作台输入本地或公开的 HTTP(S) URL。守护进程主机上的无头浏览器使用该主机的网络访问页面，并使用临时浏览器配置。调试通信通过 `--remote-debugging-pipe`，不会打开调试监听端口。
+- **目标地址检查**：[`shared/annotations.ts`](./shared/annotations.ts) 校验用户输入的 URL，拒绝主机名为 `0.0.0.0`、`::`、`metadata`、`metadata.google.internal`，或以 `169.254.`、`fe80:` 开头的地址。请仅打开你信任的 URL。
 
 ## 本地开发与校验
 

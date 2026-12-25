@@ -28,7 +28,7 @@ Examples of unacceptable behavior include:
 
 Project maintainers are responsible for clarifying and enforcing our standards of acceptable behavior and will take appropriate and fair corrective action in response to any behavior that they deem inappropriate, threatening, offensive, or harmful.
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported by opening a public issue or contacting the repository owner on GitHub (`@badyoung`). All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported by opening a public issue or contacting the repository owner on GitHub (`@122yjs`). All complaints will be reviewed and investigated promptly and fairly.
 
 ## Attribution
 

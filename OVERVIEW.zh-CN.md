@@ -1,6 +1,8 @@
-HTML 原型审稿与标注（Prototype Annotator）让你无需启动任何本地 HTTP 服务或端口转发，即可在 Paseo 内直接打开 Agent 生成的交互式 `.html` 界面原型：先上手点击测试真实交互状态，再点按水滴图钉或拖拽框选具体控件，一键把结构化 Markdown 修改意见打回当前会话。
+**UI 精准标注**让你在 Paseo 中操作界面，用图钉或选框标出要修改的位置，再把结构化反馈发回当前会话。
 
-当 Agent 在回复中附上 `.html` 或 `.htm` 的 `file://` 链接或路径时，聊天流会自动渲染原型入口卡片；你也可以在工作区文件树中通过 **打开方式 → HTML 原型审稿与标注**、命令面板或斜杠命令 `/proto <路径>` 随时打开。
+这是基于 [badyoung/html-prototype-annotator](https://github.com/badyoung/html-prototype-annotator) v1.0.2 的 MIT 许可分支。此分支采用 Paseo 原生 `HtmlFrame` 预览交互式 HTML，为本地和公开 HTTP(S) 网址提供交互快照，并新增韩语，现支持英语、韩语和简体中文。
+
+当 Agent 在回复中附上 `.html` 或 `.htm` 的 `file://` 链接或路径时，聊天流会自动渲染原型入口卡片；你也可以在工作区文件树中通过 **打开方式 → UI 精准标注**、命令面板或斜杠命令 `/proto <路径>` 随时打开。
 
 ## 工作原理
 
@@ -12,19 +14,25 @@ HTML 原型审稿与标注（Prototype Annotator）让你无需启动任何本�
 - **点按标注**：点击任意元素即插入编号图钉，自动提取外层 `data-screen` 画板名、`data-part` 语义名、DOM 层级路径、可见文案摘要及精确百分比坐标，图钉随画板滚动保持锚定；按住 Option/Alt 点击可临时穿透触发底层按钮。
 - **框选区域**：在画布上拖拽虚线框，自动汇总框内命中的 `data-part` 部件名称。
 
-点击 **发回主控**（无修改时可点 **确认定稿**），插件会将草稿保存到原型同级目录，向当前选定的 Paseo 会话发送 `<prototype-feedback>` 结构化批注（多轮追加时自动仅发送新增或改动的图钉），并在聊天时间线渲染可展开的格式化批注卡片。
+点击 **发回主控**（无修改时可点 **确认定稿**），插件会保存草稿，向当前选定的 Paseo 会话发送 `<prototype-feedback>` 结构化批注（多轮追加时自动仅发送新增或改动的图钉），并在聊天时间线渲染可展开的格式化批注卡片。
 
 ## 环境要求与设置
 
 支持运行在 macOS、Linux 或 Windows 上的 Paseo 0.20.0 及以上版本，无需注册账号或配置密钥。
 
 - **HTML 文件**在桌面端、Web、iOS 和 Android 上均由 Paseo 的沙箱组件 `HtmlFrame` 直接运行。
-- **HTTP(S) 网址**通过宿主机本地无头浏览器的 `--remote-debugging-pipe` 管道（零监听端口、独立临时 Profile 隔离）生成高清快照与控件热区。只需宿主机装有 Chrome、Chromium、Edge、Brave 或 Playwright 无头内核即可（也可在 **设置 → 插件 → HTML 原型审稿与标注** 中指定浏览器路径）；插件绝不会在后台自动下载或安装浏览器。
+- **HTTP(S) 网址**通过本地无头浏览器生成高清快照与控件热区。只需宿主机装有 Chrome、Chromium、Edge、Brave 或 Playwright 无头内核即可（也可在 **设置 → 插件 → UI 精准标注** 中指定浏览器路径）；插件绝不会在后台自动下载或安装浏览器。
+
+## 网址快照与网络访问
+
+打开网址时，插件在守护进程主机上启动本地无头浏览器子进程，通过**该主机的网络**访问页面和相关资源。`localhost` 指该主机。浏览器使用临时配置目录，通过 `--remote-debugging-pipe` 通信，不开启监听端口。在 Linux 上以 root 身份运行或首次启动失败后重试时，浏览器会禁用沙箱。请只打开可信网址。
+
+`shared/annotations.ts` 检查输入网址的主机名，拒绝通配地址 `0.0.0.0` 和 `::`、链路本地前缀 `169.254.*` 和 `fe80:*`，以及云元数据主机名 `metadata` 和 `metadata.google.internal`。此检查不覆盖 DNS 解析结果或后续重定向。
 
 ## 能力、数据访问与局限
 
-- **内置主流前端与原型设计 Skill 包**：随包附带 5 套纯 Markdown 技能（`html-prototype-craft`、Anthropic 官方 Apache-2.0 `frontend-design`、`baseline-ui`、`fixing-accessibility`、`fixing-motion-performance`），可在 **设置 → 插件 → HTML 原型审稿与标注** 中一键安装或移除，并自动跳过本机已存在的非插件同名技能。
+- **内置主流前端与原型设计 Skill 包**：随包附带 5 套纯 Markdown 技能（`html-prototype-craft`、Anthropic 官方 Apache-2.0 `frontend-design`、`baseline-ui`、`fixing-accessibility`、`fixing-motion-performance`），可在 **设置 → 插件 → UI 精准标注** 中一键安装或移除，并自动跳过本机已存在的非插件同名技能。
 - **偏好设置**：可配置打开原型时的默认模式（交互点击 / 点按标注 / 框选区域）、开关顶层会话的 HTML 原型规范自动引导、一键复制 `AGENTS.md` 规范片段，以及自定义无头浏览器路径。
-- **文件读写范围**：仅按你打开的路径读取 `.html`/`.htm` 及其父目录以内的相对样式表与图片（经 `realpath` 拦截软链越界，单 HTML 上限 64 MB、单个本地资源上限 16 MB、打包总上限 64 MB，并按 1.5 MB 分片经 Paseo RPC 稳定传输）；保存或提交时在 `<原型目录>/.annotations/` 下写入 `.annotations.json` 与 `.annotations.md` 以便下次打开恢复草稿；仅当你在设置页点击安装技能时，才会将所选纯 Markdown 技能复制到 `~/.agents/skills` 与 `~/.claude/skills`（带插件归属标记，点击移除仅清理本插件创建的目录）。
+- **文件读写范围**：仅按你打开的路径读取 `.html`/`.htm` 及其父目录以内的相对样式表与图片（经 `realpath` 拦截软链越界，单 HTML 上限 64 MB、单个本地资源上限 16 MB、打包总上限 64 MB，并按 1.5 MB 分片经 Paseo RPC 稳定传输）；保存或提交时在 `<原型目录>/.annotations/`（HTML 文件）或 `$PASEO_HOME/paseo-annotator/url-annotations/`（网址，默认根目录为 `~/.paseo`）下写入 `.annotations.json` 与 `.annotations.md` 以便下次打开恢复草稿；仅当你在设置页点击安装技能时，才会将所选纯 Markdown 技能复制到 `~/.agents/skills` 与 `~/.claude/skills`（带插件归属标记，点击移除仅清理本插件创建的目录）。
 - **会话数据传输**：仅在你点击提交时，才会将生成的 `<prototype-feedback>` 结构化批注（含文件路径、画板/控件语义、DOM 路径、可见文案摘要、坐标与批注正文）作为消息发往所选会话对应的模型服务商；开启自动规范引导时，会在顶层会话启动时附带一段简短的原型编写约定。
 - **局限说明**：HTML 文件默认禁止外部网络请求，请将脚本、字体和样式内嵌到文件中。网址预览通过快照交互，不适合连续拖拽。

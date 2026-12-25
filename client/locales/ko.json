@@ -1,11 +1,11 @@
 {
   "plugin": {
-    "filePanelTitle": "프로토타입 주석",
-    "screenTitleDefault": "프로토타입 스튜디오",
-    "screenTitleWithFile": "프로토타입 · {{name}}",
-    "cmdAgent": "HTML 프로토타입 스튜디오 열기…",
-    "cmdGlobal": "HTML 프로토타입 스튜디오…",
-    "slashDesc": "인터랙티브 HTML 프로토타입이나 로컬/공개 URL을 열고 핀·영역 주석을 남깁니다",
+    "filePanelTitle": "UI Pinpoint",
+    "screenTitleDefault": "UI Pinpoint",
+    "screenTitleWithFile": "UI Pinpoint · {{name}}",
+    "cmdAgent": "UI Pinpoint 열기…",
+    "cmdGlobal": "UI Pinpoint…",
+    "slashDesc": "인터랙티브 HTML이나 로컬·공개 HTTP(S) URL 스냅샷에 핀과 영역으로 주석을 남깁니다",
     "slashHint": "[.html 경로, file:// 또는 http(s):// 주소]",
     "settingsTitle": "환경설정"
   },
@@ -42,13 +42,13 @@
     "savedToast": "설정을 저장했습니다"
   },
   "empty": {
-    "title": "HTML 프로토타입 스튜디오",
+    "title": "UI Pinpoint",
     "subtitle": "대화에서 .html 프로토타입 카드를 눌러 바로 열거나 아래에 .html 경로 또는 http(s):// 주소를 붙여넣으세요.",
     "placeholder": "/path/to/prototype.html 또는 http://127.0.0.1:5173",
     "open": "열기"
   },
   "card": {
-    "openA11y": "{{name}}의 HTML 프로토타입 스튜디오 열기",
+    "openA11y": "{{name}}의 UI Pinpoint 열기",
     "subtitle": "실시간 인터랙티브 캔버스 · 핀 및 영역 주석",
     "openBtn": "주석 달기",
     "downloadA11y": "HTML 프로토타입 {{name}} 다운로드",

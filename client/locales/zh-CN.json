@@ -1,11 +1,11 @@
 {
   "plugin": {
-    "filePanelTitle": "原型预览与图钉标注",
-    "screenTitleDefault": "原型审稿台",
-    "screenTitleWithFile": "原型审稿 · {{name}}",
-    "cmdAgent": "打开 HTML 原型审稿台…",
-    "cmdGlobal": "HTML 原型审稿台…",
-    "slashDesc": "零端口打开 HTML 交互原型或本地/公开网址并进行点按/框选图钉批注，一键打回当前会话",
+    "filePanelTitle": "UI 精准标注",
+    "screenTitleDefault": "UI 精准标注",
+    "screenTitleWithFile": "UI 精准标注 · {{name}}",
+    "cmdAgent": "打开 UI 精准标注…",
+    "cmdGlobal": "UI 精准标注…",
+    "slashDesc": "为交互式 HTML 或本地和公开 HTTP(S) 网址的快照添加图钉与区域批注",
     "slashHint": "[.html 路径、file:// 或 http(s):// 网址]",
     "settingsTitle": "偏好设置"
   },
@@ -42,13 +42,13 @@
     "savedToast": "偏好设置已保存"
   },
   "empty": {
-    "title": "HTML 交互原型审稿台",
+    "title": "UI 精准标注",
     "subtitle": "在对话中直接点击 .html 原型卡片即可全屏打开，或在下方粘贴远端 .html 路径或 http(s):// 网址。",
     "placeholder": "/path/to/prototype.html 或 http://127.0.0.1:5173",
     "open": "打开"
   },
   "card": {
-    "openA11y": "打开 HTML 交互原型审稿台 {{name}}",
+    "openA11y": "打开 UI 精准标注 {{name}}",
     "subtitle": "默认交互可点按钮 · 支持图钉与框选批注",
     "openBtn": "打开画板",
     "downloadA11y": "下载 HTML 原型 {{name}}",

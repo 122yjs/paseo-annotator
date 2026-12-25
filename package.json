@@ -1,9 +1,9 @@
 {
   "name": "paseo-annotator",
-  "version": "1.0.2",
-  "description": "Preview interactive HTML UI prototypes over Paseo without opening ports, drop visual pins or region boxes, and send structured Markdown feedback back to your agent.",
+  "version": "2.0.0",
+  "description": "Review interactive HTML in Paseo’s native HtmlFrame or annotate snapshots of local and public HTTP(S) URLs. Send pins and regions to your agent in English, Korean or Simplified Chinese.",
   "license": "MIT",
-  "author": "badyoung",
+  "author": "122yjs",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/122yjs/paseo-annotator.git"

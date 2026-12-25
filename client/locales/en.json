@@ -1,11 +1,11 @@
 {
   "plugin": {
-    "filePanelTitle": "Prototype Annotator",
-    "screenTitleDefault": "Prototype Studio",
-    "screenTitleWithFile": "Prototype · {{name}}",
-    "cmdAgent": "Open HTML Prototype Studio…",
-    "cmdGlobal": "HTML Prototype Studio…",
-    "slashDesc": "Open an interactive HTML prototype or live URL with pin and box annotations",
+    "filePanelTitle": "UI Pinpoint",
+    "screenTitleDefault": "UI Pinpoint",
+    "screenTitleWithFile": "UI Pinpoint · {{name}}",
+    "cmdAgent": "Open UI Pinpoint…",
+    "cmdGlobal": "UI Pinpoint…",
+    "slashDesc": "Annotate interactive HTML or snapshots of local and public HTTP(S) URLs with pins and boxes",
     "slashHint": "[.html path, file://, or http(s):// URL]",
     "settingsTitle": "Preferences"
   },
@@ -42,13 +42,13 @@
     "savedToast": "Saved preferences"
   },
   "empty": {
-    "title": "HTML Prototype Studio",
+    "title": "UI Pinpoint",
     "subtitle": "Click any .html prototype card in chat to open it directly, or paste a host .html path or http(s) URL below.",
     "placeholder": "/path/to/prototype.html or http://127.0.0.1:5173",
     "open": "Open"
   },
   "card": {
-    "openA11y": "Open HTML Prototype Studio for {{name}}",
+    "openA11y": "Open UI Pinpoint for {{name}}",
     "subtitle": "Live interactive canvas · Pin & region annotations",
     "openBtn": "Annotate",
     "downloadA11y": "Download HTML prototype {{name}}",

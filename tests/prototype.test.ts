@@ -277,6 +277,25 @@ test("registers cross-plugin bridge and injects prompt only into top-level contr
   });
   assert.equal(subCreate.config.systemPrompt, "base");
 
+  const topCreate = applyPrototypeCreatePrompt({
+    config: { systemPrompt: "base" },
+    env: { HPA_IS_TOP_LEVEL: "1" },
+  });
+  assert.ok(topCreate.config.systemPrompt.startsWith(
+    "base\n\n# HTML Prototype Preview and Pin Annotation Guidelines\n",
+  ));
+  assert.doesNotMatch(topCreate.config.systemPrompt, /\p{Script=Han}/u);
+
+  const injectedPrompt = topCreate.config.systemPrompt;
+  assert.equal(applyPrototypeCreatePrompt(topCreate).config.systemPrompt, injectedPrompt);
+
+  const legacyPrompt = "base\n\n# HTML 交互原型预览与图钉标注规范\nExisting instructions";
+  const legacyCreate = applyPrototypeCreatePrompt({
+    config: { systemPrompt: legacyPrompt },
+    env: { HPA_IS_TOP_LEVEL: "1" },
+  });
+  assert.equal(legacyCreate.config.systemPrompt, legacyPrompt);
+
   const approvedEn = formatAnnotationsMarkdown({
     fileName: "demo.html",
     resolvedPath: "/tmp/demo.html",

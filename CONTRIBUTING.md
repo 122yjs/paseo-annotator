@@ -1,12 +1,12 @@
-# Contributing to Prototype Annotator
+# Contributing to UI Pinpoint
 
-Thank you for your interest in improving **Prototype Annotator**! Writing down clear scope and ground rules helps keep the plugin fast, zero-dependency, and pleasant to maintain.
+Thank you for your interest in improving **UI Pinpoint**! Writing down clear scope and ground rules helps keep the plugin fast, zero-dependency, and pleasant to maintain.
 
 ## Project Scope & Design Principles
 
 - **Zero runtime npm dependencies**: client code uses only Paseo's host-provided React Native / SDK modules (`@getpaseo/plugin`, `react`, `react-native`, `zod`), and server code uses Node built-ins plus `@getpaseo/plugin/server`. PRs that add heavy runtime npm trees will generally be declined unless there is no viable built-in alternative.
-- **Zero listening ports**: all file delivery and mobile snapshot rendering must travel over Paseo's existing RPC channel or stdio pipes (`--remote-debugging-pipe`), never by binding local HTTP/WebSocket ports.
-- **Cross-platform & bilingual (`en` + `zh-CN`)**: UI components must follow Paseo's React Native cross-platform rules, use `theme.colors` tokens, and keep `client/locales/en.json` and `client/locales/zh-CN.json` keys in sync.
+- **Zero listening ports**: HTML delivery to Paseo’s native `HtmlFrame` and snapshot rendering for local and public HTTP(S) URLs must travel over Paseo's existing RPC channel or stdio pipes (`--remote-debugging-pipe`), never by binding local HTTP/WebSocket ports.
+- **Cross-platform & localized (`en`, `ko`, `zh-CN`)**: UI components must follow Paseo's React Native cross-platform rules, use `theme.colors` tokens, and keep keys in sync across all three JSON files in `client/locales/`.
 
 ## Reporting Bugs & Suggesting Features
 

@@ -1,22 +1,21 @@
 {
   "id": "paseo-annotator",
-  "name": "Prototype Annotator",
-  "description": "Preview interactive HTML UI prototypes over Paseo without opening ports, drop visual pins or region boxes, and send structured Markdown feedback back to your agent.",
+  "name": "UI Pinpoint",
+  "description": "Review interactive HTML in Paseo’s native HtmlFrame or annotate snapshots of local and public HTTP(S) URLs. Send pins and regions to your agent in English, Korean or Simplified Chinese.",
   "translations": {
     "zh-CN": {
-      "name": "HTML 原型审稿与标注",
-      "description": "零额外端口直接预览交互式 HTML 界面原型，支持点按水滴图钉、框选区域批注与一键将结构化反馈打回当前会话。"
+      "name": "UI 精准标注",
+      "description": "在 Paseo 原生 HtmlFrame 中预览交互式 HTML，或为本地和公开 HTTP(S) 网址的快照添加图钉与区域批注，并将反馈发给智能体。支持英语、韩语和简体中文。"
     },
     "ko": {
-      "name": "Prototype Annotator",
-      "description": "포트 열기 없이 Paseo에서 인터랙티브 HTML UI 프로토타입을 미리 보고, 핀이나 영역 박스를 찍어 구조화된 Markdown 피드백을 에이전트에 전달합니다."
+      "name": "UI Pinpoint",
+      "description": "Paseo 기본 HtmlFrame에서 인터랙티브 HTML을 실행하거나 로컬·공개 HTTP(S) URL의 스냅샷에 핀과 영역으로 의견을 남겨 에이전트에 보냅니다. 영어, 한국어, 중국어 간체를 지원합니다."
     }
   },
   "icon": "assets/icon.png",
   "media": [
     "assets/hero.png",
-    "assets/studio-desktop.png",
-    "assets/workflow-overview.png"
+    "assets/studio-desktop.png"
   ],
   "requirements": {
     "paseo": ">=0.20.0"
