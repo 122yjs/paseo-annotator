@@ -207,6 +207,8 @@ test("bundles relative CSS/images inside the HTML directory while rejecting pare
     "file:///tmp/a.css",
     "https://example.com/a.css",
     "//cdn.example.com/a.css",
+    "./assets/nul-test.css?\0x",
+    "./assets/nul-test.png#\0x",
   ]) {
     assert.equal(
       isLocalRelativeAssetRef(rejected),
@@ -240,6 +242,8 @@ test("bundles relative CSS/images inside the HTML directory while rejecting pare
     writeFileSync(join(subDir, "sub.css"), ".sub { color: #222; }", "utf8");
     writeFileSync(join(protoDir, "local.png"), tinyPng);
     writeFileSync(join(subDir, "sub.png"), tinyPng);
+    writeFileSync(join(subDir, "nul-test.css"), ".nul-should-not-inline { color: red; }", "utf8");
+    writeFileSync(join(subDir, "nul-test.png"), tinyPng);
 
     symlinkSync(secretCss, join(protoDir, "leak-outer.css"));
     symlinkSync(parentCss, join(protoDir, "leak-parent.css"));
@@ -252,6 +256,8 @@ test("bundles relative CSS/images inside the HTML directory while rejecting pare
         "<!doctype html><html><head>",
         '<link rel="stylesheet" href="./local.css">',
         '<link rel="stylesheet" href="assets/sub.css">',
+        '<link rel="stylesheet" href="./assets/nul-test.css?\0x">',
+        '<link rel="stylesheet" href="./assets/nul-test.css#\0x">',
         '<link rel="stylesheet" href="../outside.css">',
         `<link rel="stylesheet" href="${parentCss}">`,
         `<link rel="stylesheet" href="file://${parentCss}">`,
@@ -260,6 +266,8 @@ test("bundles relative CSS/images inside the HTML directory while rejecting pare
         "</head><body>",
         '<img id="same-img" src="./local.png" />',
         '<img id="sub-img" src="assets/sub.png" />',
+        '<img id="nul-query-img" src="./assets/nul-test.png?\0x" />',
+        '<img id="nul-hash-img" src="./assets/nul-test.png#\0x" />',
         '<img id="parent-img" src="../outside.png" />',
         `<img id="abs-img" src="${parentPng}" />`,
         `<img id="file-img" src="file://${parentPng}" />`,
@@ -277,14 +285,19 @@ test("bundles relative CSS/images inside the HTML directory while rejecting pare
     assert.match(loaded.bundledHtml, /<img id="same-img" src="data:image\/png;base64,/);
     assert.match(loaded.bundledHtml, /<img id="sub-img" src="data:image\/png;base64,/);
 
-    // Parent traversal, absolute paths, file:// URIs, and symlink escapes are rejected
+    // Parent traversal, absolute paths, file:// URIs, symlink escapes, and NUL bytes in query/hash are rejected
+    assert.equal(loaded.bundledHtml.includes("nul-should-not-inline"), false);
     assert.equal(loaded.bundledHtml.includes("PARENT_SECRET_CSS"), false);
     assert.equal(loaded.bundledHtml.includes("SYMLINK_SECRET_CSS"), false);
+    assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./assets/nul-test.css?\0x">'), true);
+    assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./assets/nul-test.css#\0x">'), true);
     assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="../outside.css">'), true);
     assert.equal(loaded.bundledHtml.includes(`<link rel="stylesheet" href="${parentCss}">`), true);
     assert.equal(loaded.bundledHtml.includes(`<link rel="stylesheet" href="file://${parentCss}">`), true);
     assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./leak-outer.css">'), true);
     assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./leak-parent.css">'), true);
+    assert.equal(loaded.bundledHtml.includes('<img id="nul-query-img" src="./assets/nul-test.png?\0x" />'), true);
+    assert.equal(loaded.bundledHtml.includes('<img id="nul-hash-img" src="./assets/nul-test.png#\0x" />'), true);
     assert.equal(loaded.bundledHtml.includes('<img id="parent-img" src="../outside.png" />'), true);
     assert.equal(loaded.bundledHtml.includes(`<img id="abs-img" src="${parentPng}" />`), true);
     assert.equal(loaded.bundledHtml.includes(`<img id="file-img" src="file://${parentPng}" />`), true);

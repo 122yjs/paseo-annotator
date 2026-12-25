@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import {
+  lstat,
+  mkdir,
+  open,
+  readFile,
+  realpath,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import {
   basename,
@@ -160,6 +169,45 @@ function isStrictSubPath(childPath: string, allowedRoot: string): boolean {
   return normChild.startsWith(prefix);
 }
 
+async function readBoundedLocalAsset(
+  canonicalHtmlDir: string,
+  cleanRel: string,
+  estimateInlinedBytes: (rawSize: number) => number,
+  remainingTotalBytes: number,
+): Promise<Buffer | null> {
+  const candidate = resolve(canonicalHtmlDir, cleanRel);
+  if (!isStrictSubPath(candidate, canonicalHtmlDir)) return null;
+
+  const realAssetPath = await realpath(candidate);
+  if (!isStrictSubPath(realAssetPath, canonicalHtmlDir)) return null;
+
+  const openFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0);
+  const handle = await open(realAssetPath, openFlags);
+  try {
+    const st = await handle.stat();
+    if (!st.isFile() || st.size > MAX_BUNDLED_ASSET_BYTES) return null;
+    if (estimateInlinedBytes(st.size) > remainingTotalBytes) return null;
+
+    const verifiedPath = await realpath(candidate);
+    if (!isStrictSubPath(verifiedPath, canonicalHtmlDir)) return null;
+    const postStat = await lstat(verifiedPath);
+    if (
+      !postStat.isFile() ||
+      postStat.dev !== st.dev ||
+      postStat.ino !== st.ino
+    ) {
+      return null;
+    }
+
+    const buf = await handle.readFile();
+    if (buf.byteLength > MAX_BUNDLED_ASSET_BYTES) return null;
+    if (estimateInlinedBytes(buf.byteLength) > remainingTotalBytes) return null;
+    return buf;
+  } finally {
+    await handle.close();
+  }
+}
+
 /**
  * Inlines local relative `<link rel="stylesheet" href="...">` and `<img src="...">`
  * so multi-file HTML prototypes render 100% zero-port across Relay/Mobile/Web.
@@ -188,27 +236,28 @@ export async function bundleLocalHtmlAssets(
     const attrs = m[1] ?? "";
     if (!/\brel\s*=\s*["']stylesheet["']/i.test(attrs)) continue;
     const hrefMatch = /\bhref\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs);
-    const rawHref =
-      (hrefMatch?.[1] ?? hrefMatch?.[2] ?? "").split(/[?#]/)[0]?.trim() ?? "";
+    const rawAttr = hrefMatch?.[1] ?? hrefMatch?.[2] ?? "";
+    if (!rawAttr || rawAttr.includes("\0")) continue;
+    const rawHref = rawAttr.split(/[?#]/)[0]?.trim() ?? "";
     if (!isLocalRelativeAssetRef(rawHref)) continue;
 
-    const cssCandidate = resolve(canonicalHtmlDir, rawHref);
-    if (!isStrictSubPath(cssCandidate, canonicalHtmlDir)) continue;
     try {
-      const realCssPath = await realpath(cssCandidate);
-      if (!isStrictSubPath(realCssPath, canonicalHtmlDir)) continue;
-      const st = await stat(realCssPath);
-      if (!st.isFile() || st.size > MAX_BUNDLED_ASSET_BYTES) continue;
-      if (totalInlinedBytes + st.size > MAX_TOTAL_BUNDLED_BYTES) continue;
-      const cssText = await readFile(realCssPath, "utf8");
+      const buf = await readBoundedLocalAsset(
+        canonicalHtmlDir,
+        rawHref,
+        (size) => size,
+        MAX_TOTAL_BUNDLED_BYTES - totalInlinedBytes,
+      );
+      if (!buf) continue;
+      const cssText = buf.toString("utf8");
       if (cssText.includes("</style")) continue;
-      totalInlinedBytes += st.size;
+      totalInlinedBytes += buf.byteLength;
       result = result.replace(
         fullTag,
         () => `<style data-inlined-href="${rawHref}">\n${cssText}\n</style>`,
       );
     } catch {
-      // leave tag untouched if missing
+      // leave tag untouched if missing or unreadable
     }
   }
 
@@ -221,6 +270,7 @@ export async function bundleLocalHtmlAssets(
     const prefix = m[1] ?? "";
     const rawSrc = m[2] ?? m[3] ?? "";
     const suffix = m[4] ?? "";
+    if (!rawSrc || rawSrc.includes("\0")) continue;
     const cleanRel = rawSrc.split(/[?#]/)[0]?.trim() ?? "";
     if (!isLocalRelativeAssetRef(cleanRel)) continue;
 
@@ -231,18 +281,19 @@ export async function bundleLocalHtmlAssets(
     if (!mime) continue;
 
     try {
-      const realImgPath = await realpath(imgCandidate);
-      if (!isStrictSubPath(realImgPath, canonicalHtmlDir)) continue;
-      const st = await stat(realImgPath);
-      if (!st.isFile() || st.size > MAX_BUNDLED_ASSET_BYTES) continue;
-      if (totalInlinedBytes + Math.ceil(st.size * 1.37) > MAX_TOTAL_BUNDLED_BYTES)
-        continue;
-      const buf = await readFile(realImgPath);
+      const buf = await readBoundedLocalAsset(
+        canonicalHtmlDir,
+        cleanRel,
+        (size) => Math.ceil(size * 1.37),
+        MAX_TOTAL_BUNDLED_BYTES - totalInlinedBytes,
+      );
+      if (!buf) continue;
       const dataUri = `data:${mime};base64,${buf.toString("base64")}`;
+      if (totalInlinedBytes + dataUri.length > MAX_TOTAL_BUNDLED_BYTES) continue;
       totalInlinedBytes += dataUri.length;
       result = result.replace(fullTag, () => `${prefix}"${dataUri}"${suffix}`);
     } catch {
-      // leave tag untouched if missing
+      // leave tag untouched if missing or unreadable
     }
   }
 
