@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -33,6 +34,7 @@ import {
   applyPrototypeOpenPrompt,
 } from "../server/prompt-injection";
 import {
+  isLocalRelativeAssetRef,
   loadHtmlPrototype,
   readPrototypeHtmlChunk,
   submitPrototypeAnnotations,
@@ -48,9 +50,12 @@ import {
   PROTOTYPE_HTML_CHUNK_CHARS,
 } from "../shared/rpc";
 import {
+  buildHeadlessBrowserArgs,
   discoverHeadlessBrowserBinary,
   disposeMobileRenderer,
+  formatSandboxedBrowserLaunchError,
   renderMobilePrototypeSnapshot,
+  setCustomBrowserExecutablePath,
 } from "../server/mobile-renderer";
 import {
   getBundledSkillsStatus,
@@ -188,33 +193,180 @@ test("bundles local relative CSS & images, extracts data-screen/data-part, instr
   }
 });
 
-test("rejects symlinked CSS/images pointing outside the prototype parent directory", async () => {
+test("bundles relative CSS/images inside the HTML directory while rejecting parent traversal, absolute paths, and symlink escapes", async () => {
+  assert.equal(isLocalRelativeAssetRef("./local.css"), true);
+  assert.equal(isLocalRelativeAssetRef("assets/sub.png"), true);
+  for (const rejected of [
+    "",
+    "#anchor",
+    "/etc/passwd",
+    "\\\\server\\share\\a.css",
+    "\\rooted.css",
+    "C:\\secret\\a.css",
+    "C:/secret/a.css",
+    "file:///tmp/a.css",
+    "https://example.com/a.css",
+    "//cdn.example.com/a.css",
+  ]) {
+    assert.equal(
+      isLocalRelativeAssetRef(rejected),
+      false,
+      `expected asset ref to be rejected: ${rejected}`,
+    );
+  }
+
   const outerSecretDir = mkdtempSync(join(tmpdir(), "html-proto-secret-"));
   const workspaceRoot = mkdtempSync(join(tmpdir(), "html-proto-ws-"));
   try {
-    const secretCss = join(outerSecretDir, "secret.css");
-    writeFileSync(secretCss, "body { content: 'TOP_SECRET_TOKEN'; }", "utf8");
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+      "base64",
+    );
 
-    const protoDir = join(workspaceRoot, "nested", "proto");
-    mkdirSync(protoDir, { recursive: true });
-    symlinkSync(secretCss, join(protoDir, "leak.css"));
+    const parentCss = join(workspaceRoot, "outside.css");
+    const parentPng = join(workspaceRoot, "outside.png");
+    writeFileSync(parentCss, "body { content: 'PARENT_SECRET_CSS'; }", "utf8");
+    writeFileSync(parentPng, tinyPng);
+
+    const secretCss = join(outerSecretDir, "secret.css");
+    const secretPng = join(outerSecretDir, "secret.png");
+    writeFileSync(secretCss, "body { content: 'SYMLINK_SECRET_CSS'; }", "utf8");
+    writeFileSync(secretPng, tinyPng);
+
+    const protoDir = join(workspaceRoot, "proto");
+    const subDir = join(protoDir, "assets");
+    mkdirSync(subDir, { recursive: true });
+    writeFileSync(join(protoDir, "local.css"), ".same { color: #111; }", "utf8");
+    writeFileSync(join(subDir, "sub.css"), ".sub { color: #222; }", "utf8");
+    writeFileSync(join(protoDir, "local.png"), tinyPng);
+    writeFileSync(join(subDir, "sub.png"), tinyPng);
+
+    symlinkSync(secretCss, join(protoDir, "leak-outer.css"));
+    symlinkSync(parentCss, join(protoDir, "leak-parent.css"));
+    symlinkSync(secretPng, join(protoDir, "leak-outer.png"));
 
     const htmlPath = join(protoDir, "index.html");
     writeFileSync(
       htmlPath,
-      "<!doctype html><html><head><link rel=\"stylesheet\" href=\"./leak.css\"></head><body>Hello</body></html>",
+      [
+        "<!doctype html><html><head>",
+        '<link rel="stylesheet" href="./local.css">',
+        '<link rel="stylesheet" href="assets/sub.css">',
+        '<link rel="stylesheet" href="../outside.css">',
+        `<link rel="stylesheet" href="${parentCss}">`,
+        `<link rel="stylesheet" href="file://${parentCss}">`,
+        '<link rel="stylesheet" href="./leak-outer.css">',
+        '<link rel="stylesheet" href="./leak-parent.css">',
+        "</head><body>",
+        '<img id="same-img" src="./local.png" />',
+        '<img id="sub-img" src="assets/sub.png" />',
+        '<img id="parent-img" src="../outside.png" />',
+        `<img id="abs-img" src="${parentPng}" />`,
+        `<img id="file-img" src="file://${parentPng}" />`,
+        '<img id="sym-img" src="./leak-outer.png" />',
+        "</body></html>",
+      ].join("\n"),
       "utf8",
     );
 
     const loaded = await loadHtmlPrototype({ rawPath: htmlPath });
-    assert.equal(
-      loaded.bundledHtml.includes("TOP_SECRET_TOKEN"),
-      false,
-      "symlink outside parent ceiling must never be inlined",
-    );
+
+    // Same-dir and subdirectory relative assets are inlined
+    assert.match(loaded.bundledHtml, /<style data-inlined-href="\.\/local\.css">/);
+    assert.match(loaded.bundledHtml, /<style data-inlined-href="assets\/sub\.css">/);
+    assert.match(loaded.bundledHtml, /<img id="same-img" src="data:image\/png;base64,/);
+    assert.match(loaded.bundledHtml, /<img id="sub-img" src="data:image\/png;base64,/);
+
+    // Parent traversal, absolute paths, file:// URIs, and symlink escapes are rejected
+    assert.equal(loaded.bundledHtml.includes("PARENT_SECRET_CSS"), false);
+    assert.equal(loaded.bundledHtml.includes("SYMLINK_SECRET_CSS"), false);
+    assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="../outside.css">'), true);
+    assert.equal(loaded.bundledHtml.includes(`<link rel="stylesheet" href="${parentCss}">`), true);
+    assert.equal(loaded.bundledHtml.includes(`<link rel="stylesheet" href="file://${parentCss}">`), true);
+    assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./leak-outer.css">'), true);
+    assert.equal(loaded.bundledHtml.includes('<link rel="stylesheet" href="./leak-parent.css">'), true);
+    assert.equal(loaded.bundledHtml.includes('<img id="parent-img" src="../outside.png" />'), true);
+    assert.equal(loaded.bundledHtml.includes(`<img id="abs-img" src="${parentPng}" />`), true);
+    assert.equal(loaded.bundledHtml.includes(`<img id="file-img" src="file://${parentPng}" />`), true);
+    assert.equal(loaded.bundledHtml.includes('<img id="sym-img" src="./leak-outer.png" />'), true);
   } finally {
     rmSync(outerSecretDir, { recursive: true, force: true });
     rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+});
+
+test("keeps Chromium sandboxed in launch args and fails with a setup error without retrying unsandboxed", async () => {
+  const args = buildHeadlessBrowserArgs("/tmp/paseo-profile");
+  assert.equal(args.includes("--no-sandbox"), false);
+  assert.equal(args.includes("--disable-setuid-sandbox"), false);
+  assert.equal(
+    args.some((arg) => /no-sandbox|disable-setuid-sandbox/i.test(arg)),
+    false,
+  );
+  assert.equal(args.includes("--headless"), true);
+  assert.equal(args.includes("--remote-debugging-pipe"), true);
+  assert.equal(args.includes("--user-data-dir=/tmp/paseo-profile"), true);
+  assert.equal(args.includes("about:blank"), true);
+
+  const formatted = formatSandboxedBrowserLaunchError(
+    "/usr/bin/chromium",
+    new Error("Headless browser exited (code 1)"),
+  );
+  assert.match(formatted.message, /sandboxed mode/i);
+  assert.match(formatted.message, /will not retry/i);
+  assert.match(formatted.message, /Settings/);
+
+  const root = mkdtempSync(join(tmpdir(), "html-proto-sandbox-"));
+  try {
+    disposeMobileRenderer();
+    if (process.platform !== "win32") {
+      const logPath = join(root, "launch.log");
+      const fakeBin = join(root, "fake-chromium.sh");
+      writeFileSync(
+        fakeBin,
+        `#!/bin/sh\nprintf 'RUN:%s\\n' "$*" >> "${logPath}"\nexit 1\n`,
+        "utf8",
+      );
+      chmodSync(fakeBin, 0o755);
+      setCustomBrowserExecutablePath(fakeBin);
+
+      await assert.rejects(
+        () =>
+          renderMobilePrototypeSnapshot({
+            resolvedPath: "http://127.0.0.1:1/",
+            sourceKind: "url",
+            viewportWidth: 390,
+            cleanChrome: false,
+            resetSession: true,
+          }),
+        /sandboxed mode/i,
+      );
+
+      const lines = readFileSync(logPath, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean);
+      assert.equal(lines.length, 1, "failed launch must not retry");
+      assert.equal(lines[0].includes("--no-sandbox"), false);
+      assert.equal(lines[0].includes("--disable-setuid-sandbox"), false);
+    } else {
+      setCustomBrowserExecutablePath(process.execPath);
+      await assert.rejects(
+        () =>
+          renderMobilePrototypeSnapshot({
+            resolvedPath: "http://127.0.0.1:1/",
+            sourceKind: "url",
+            viewportWidth: 390,
+            cleanChrome: false,
+            resetSession: true,
+          }),
+        /sandboxed mode/i,
+      );
+    }
+  } finally {
+    setCustomBrowserExecutablePath("");
+    disposeMobileRenderer();
+    rmSync(root, { recursive: true, force: true });
   }
 });
 

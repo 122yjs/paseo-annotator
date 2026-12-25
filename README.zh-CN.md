@@ -36,8 +36,8 @@ paseo plugin reload paseo-annotator
 
 ## 安全与隐私
 
-- **HTML 文件**：通过 Paseo 原生 `HtmlFrame` 预览，默认禁止外部网络请求。
-- **URL 快照**：在原型工作台输入本地或公开的 HTTP(S) URL。守护进程主机上的无头浏览器使用该主机的网络访问页面，并使用临时浏览器配置。调试通信通过 `--remote-debugging-pipe`，不会打开调试监听端口。
+- **HTML 文件**：通过 Paseo 原生 `HtmlFrame` 预览，默认禁止外部网络请求；相对引用的 CSS 和图片仅限该 HTML 文件所在目录（及其子目录），拒绝绝对路径并通过 `realpath` 拦截软链越界。
+- **URL 快照**：在原型工作台输入本地或公开的 HTTP(S) URL。守护进程主机上的无头浏览器使用该主机的网络访问页面，始终在启用沙箱的情况下运行并使用临时浏览器配置；沙箱启动失败时会直接停止并提示配置错误，不会禁用沙箱重试。调试通信通过 `--remote-debugging-pipe`，不会打开调试监听端口。
 - **目标地址检查**：[`shared/annotations.ts`](./shared/annotations.ts) 校验用户输入的 URL，拒绝主机名为 `0.0.0.0`、`::`、`metadata`、`metadata.google.internal`，或以 `169.254.`、`fe80:` 开头的地址。请仅打开你信任的 URL。
 
 ## 本地开发与校验

@@ -159,6 +159,36 @@ interface CdpPendingCall {
   reject: (err: Error) => void;
 }
 
+export function buildHeadlessBrowserArgs(profileDir: string): string[] {
+  return [
+    "--headless",
+    `--user-data-dir=${profileDir}`,
+    "--incognito",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-sync",
+    "--disable-background-networking",
+    "--disable-gpu",
+    "--disable-dev-shm-usage",
+    "--hide-scrollbars",
+    "--remote-debugging-pipe",
+    "about:blank",
+  ];
+}
+
+export function formatSandboxedBrowserLaunchError(
+  binary: string,
+  err: unknown,
+): Error {
+  const detail = err instanceof Error ? err.message : String(err);
+  return new Error(
+    `Failed to start headless Chromium in sandboxed mode (${binary}): ${detail}. ` +
+      "UI Pinpoint keeps the browser sandbox enabled and will not retry with it disabled. " +
+      "On Linux, run the Paseo daemon as a non-root user with Chromium's user-namespace sandbox enabled, or configure a working Chromium-family browser path in Settings → Plugins → UI Pinpoint.",
+  );
+}
+
 class ZeroPortPipeBrowser {
   private proc: ChildProcess | null = null;
   private pipeWrite: Writable | null = null;
@@ -166,7 +196,6 @@ class ZeroPortPipeBrowser {
   private nextId = 1;
   private pending = new Map<number, CdpPendingCall>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  private linuxRequiresNoSandbox = false;
   private pageSession: {
     sessionId: string;
     frameId: string;
@@ -236,48 +265,21 @@ class ZeroPortPipeBrowser {
       );
     }
 
-    const isRootLinux =
-      process.platform === "linux" &&
-      typeof process.getuid === "function" &&
-      process.getuid() === 0;
-    const initialNoSandbox = isRootLinux || this.linuxRequiresNoSandbox;
-
     try {
-      return await this.launchWithSandboxMode(binary, initialNoSandbox);
-    } catch (firstErr) {
-      if (process.platform === "linux" && !initialNoSandbox) {
-        this.dispose();
-        this.linuxRequiresNoSandbox = true;
-        return await this.launchWithSandboxMode(binary, true);
-      }
+      return await this.launchSandboxed(binary);
+    } catch (err) {
       this.dispose();
-      throw firstErr;
+      throw formatSandboxedBrowserLaunchError(binary, err);
     }
   }
 
-  private async launchWithSandboxMode(
+  private async launchSandboxed(
     binary: string,
-    noSandbox: boolean,
   ): Promise<{ sessionId: string; frameId: string }> {
     const profileDir = mkdtempSync(join(tmpdir(), "paseo-proto-cdp-"));
     this.tempProfileDir = profileDir;
 
-    const args = [
-      "--headless",
-      ...(noSandbox ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
-      `--user-data-dir=${profileDir}`,
-      "--incognito",
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--disable-extensions",
-      "--disable-sync",
-      "--disable-background-networking",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-      "--hide-scrollbars",
-      "--remote-debugging-pipe",
-      "about:blank",
-    ];
+    const args = buildHeadlessBrowserArgs(profileDir);
 
     const child = spawn(binary, args, {
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
@@ -334,8 +336,10 @@ class ZeroPortPipeBrowser {
     child.on("error", (err) => {
       onProcessClosed(`Headless browser spawn error: ${err.message}`);
     });
-    child.on("exit", () => {
-      onProcessClosed("Headless browser exited");
+    child.on("exit", (code, signal) => {
+      const suffix =
+        code !== null ? ` (code ${code})` : signal ? ` (signal ${signal})` : "";
+      onProcessClosed(`Headless browser exited${suffix}`);
     });
 
     const targetsRes = await this.sendCdp("Target.getTargets", {}, undefined, 5_000);

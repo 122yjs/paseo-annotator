@@ -6,7 +6,7 @@ When an agent replies with a `file://` link or workspace path to an `.html` or `
 
 ## How it works
 
-On the daemon host, the plugin reads the target `.html` file and inlines relative local `<link rel="stylesheet">` and `<img>` assets from the same directory or its parent folder so multi-file prototypes render over Paseo's encrypted connection across desktop, web, Relay, Tailscale, and mobile clients.
+On the daemon host, the plugin reads the target `.html` file and inlines relative local `<link rel="stylesheet">` and `<img>` assets from the HTML file's directory (and its subdirectories) so multi-file prototypes render over Paseo's encrypted connection across desktop, web, Relay, Tailscale, and mobile clients.
 
 In the studio you can switch between three modes at any time:
 
@@ -25,7 +25,7 @@ Requires Paseo 0.20.0 or later on macOS, Linux, or Windows. No accounts, API key
 
 ## URL snapshots and network access
 
-When you open a URL, the plugin starts a local headless browser subprocess. It loads the page and its resources over **the daemon host’s network**, so `localhost` refers to that host. The browser uses a temporary profile and communicates over `--remote-debugging-pipe` with zero listening ports. On Linux, the browser runs without its sandbox when started as root or on retry after a failed sandboxed launch. Only open trusted URLs.
+When you open a URL, the plugin starts a local headless browser subprocess. It loads the page and its resources over **the daemon host’s network**, so `localhost` refers to that host. The browser uses a temporary profile, communicates over `--remote-debugging-pipe` with zero listening ports, and always runs with Chromium's sandbox enabled; if a sandboxed launch fails (for example, as `root` or without unprivileged user namespaces on Linux), it stops and reports a setup error instead of retrying unsandboxed. Only open trusted URLs.
 
 For the submitted URL, `shared/annotations.ts` blocks wildcard addresses `0.0.0.0` and `::`, link-local prefixes `169.254.*` and `fe80:*`, and cloud metadata hostnames `metadata` and `metadata.google.internal`, including trailing-dot hostnames and IPv4-mapped IPv6 forms of the blocked IPv4 addresses. This hostname check does not cover DNS results or subsequent redirects.
 
@@ -33,6 +33,6 @@ For the submitted URL, `shared/annotations.ts` blocks wildcard addresses `0.0.0.
 
 - **Bundled frontend design skills**: ships five pure-Markdown agent skills (`html-prototype-craft`, Anthropic's Apache-2.0 `frontend-design`, `baseline-ui`, `fixing-accessibility`, and `fixing-motion-performance`) that can be installed or removed with one click in **Settings → Plugins → UI Pinpoint** (without overwriting skills you already installed elsewhere).
 - **Settings**: choose the default canvas mode (**Interact**, **Drop pins**, or **Box region**), toggle automatic prototype-authoring guidance for top-level agents, copy an `AGENTS.md` snippet, or configure a custom browser binary path.
-- **Filesystem access**: reads only the `.html`/`.htm` file you open plus relative CSS and image files within its parent directory (resolving symlinks to block outside traversal, up to 64 MB HTML, 16 MB per local asset, and 64 MB bundled total, streamed in 1.5 MB chunks over Paseo RPC). Saving or submitting writes JSON and Markdown drafts under `<prototype-dir>/.annotations/` for HTML files or `$PASEO_HOME/paseo-annotator/url-annotations/` for URLs (`PASEO_HOME` defaults to `~/.paseo`). Clicking **Install** under Bundled frontend design skills copies selected `SKILL.md` folders into `~/.agents/skills` and `~/.claude/skills` with a plugin ownership marker so **Remove** deletes only plugin-installed folders.
+- **Filesystem access**: reads only the `.html`/`.htm` file you open plus relative CSS and image files within that HTML file's directory and subdirectories (rejecting absolute paths and resolving symlinks to block escapes outside that directory, up to 64 MB HTML, 16 MB per local asset, and 64 MB bundled total, streamed in 1.5 MB chunks over Paseo RPC). Saving or submitting writes JSON and Markdown drafts under `<prototype-dir>/.annotations/` for HTML files or `$PASEO_HOME/paseo-annotator/url-annotations/` for URLs (`PASEO_HOME` defaults to `~/.paseo`). Clicking **Install** under Bundled frontend design skills copies selected `SKILL.md` folders into `~/.agents/skills` and `~/.claude/skills` with a plugin ownership marker so **Remove** deletes only plugin-installed folders.
 - **Agent providers**: when you submit feedback to an agent, the generated `<prototype-feedback>` summary (file path, screen and part labels, DOM path, visible text snippet, pin coordinates, and your notes) is sent as a prompt to that session's configured provider. When automatic agent guidance is enabled in settings, a short formatting note is appended to top-level agent prompts.
 - **Limits**: bundle scripts, fonts and styles locally in the HTML file. The default frame policy blocks external network requests. URL interactions use snapshots, so continuous dragging is limited.

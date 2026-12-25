@@ -133,19 +133,29 @@ export function resolvePrototypeTarget(
   return { kind: "file", target: resolvePrototypePath(rawInput, cwd) };
 }
 
-function isLocalRelativeAssetRef(ref: string): boolean {
+export function isLocalRelativeAssetRef(ref: string): boolean {
   const t = ref.trim();
-  if (!t || t.startsWith("#")) return false;
-  if (/^(?:https?:|data:|blob:|mailto:|tel:|javascript:|\/\/)/i.test(t)) {
+  if (!t || t.startsWith("#") || t.includes("\0")) return false;
+  if (
+    /^(?:https?:|data:|blob:|mailto:|tel:|javascript:|file:|\/\/)/i.test(t)
+  ) {
+    return false;
+  }
+  if (
+    isAbsolute(t) ||
+    t.startsWith("/") ||
+    t.startsWith("\\") ||
+    /^[a-zA-Z]:/.test(t)
+  ) {
     return false;
   }
   return true;
 }
 
-function isSubPathOrSame(childPath: string, allowedRoot: string): boolean {
+function isStrictSubPath(childPath: string, allowedRoot: string): boolean {
   const normRoot = resolve(allowedRoot);
   const normChild = resolve(childPath);
-  if (normChild === normRoot) return true;
+  if (normChild === normRoot) return false;
   const prefix = normRoot.endsWith(sep) ? normRoot : `${normRoot}${sep}`;
   return normChild.startsWith(prefix);
 }
@@ -153,20 +163,20 @@ function isSubPathOrSame(childPath: string, allowedRoot: string): boolean {
 /**
  * Inlines local relative `<link rel="stylesheet" href="...">` and `<img src="...">`
  * so multi-file HTML prototypes render 100% zero-port across Relay/Mobile/Web.
- * Resolves `realpath` on both the allowed ceiling and each candidate asset to prevent
- * symlink traversal outside the prototype's parent directory.
+ * Rejects absolute paths and resolves `realpath` on both the HTML file's directory
+ * and each candidate asset to prevent traversal or symlink escapes outside that directory.
  */
 export async function bundleLocalHtmlAssets(
   rawHtml: string,
   htmlFilePath: string,
 ): Promise<string> {
-  const realHtmlPath = await realpath(htmlFilePath).catch(() =>
-    resolve(htmlFilePath),
-  );
-  const baseDir = dirname(realHtmlPath);
-  const parentCeiling = await realpath(dirname(baseDir)).catch(() =>
-    resolve(dirname(baseDir)),
-  );
+  let canonicalHtmlDir: string;
+  try {
+    const realHtmlPath = await realpath(htmlFilePath);
+    canonicalHtmlDir = await realpath(dirname(realHtmlPath));
+  } catch {
+    return rawHtml;
+  }
   let totalInlinedBytes = Buffer.byteLength(rawHtml, "utf8");
 
   // 1. Inline local relative stylesheets
@@ -182,11 +192,11 @@ export async function bundleLocalHtmlAssets(
       (hrefMatch?.[1] ?? hrefMatch?.[2] ?? "").split(/[?#]/)[0]?.trim() ?? "";
     if (!isLocalRelativeAssetRef(rawHref)) continue;
 
-    const cssCandidate = resolve(baseDir, rawHref);
-    if (!isSubPathOrSame(cssCandidate, parentCeiling)) continue;
+    const cssCandidate = resolve(canonicalHtmlDir, rawHref);
+    if (!isStrictSubPath(cssCandidate, canonicalHtmlDir)) continue;
     try {
       const realCssPath = await realpath(cssCandidate);
-      if (!isSubPathOrSame(realCssPath, parentCeiling)) continue;
+      if (!isStrictSubPath(realCssPath, canonicalHtmlDir)) continue;
       const st = await stat(realCssPath);
       if (!st.isFile() || st.size > MAX_BUNDLED_ASSET_BYTES) continue;
       if (totalInlinedBytes + st.size > MAX_TOTAL_BUNDLED_BYTES) continue;
@@ -214,15 +224,15 @@ export async function bundleLocalHtmlAssets(
     const cleanRel = rawSrc.split(/[?#]/)[0]?.trim() ?? "";
     if (!isLocalRelativeAssetRef(cleanRel)) continue;
 
-    const imgCandidate = resolve(baseDir, cleanRel);
-    if (!isSubPathOrSame(imgCandidate, parentCeiling)) continue;
+    const imgCandidate = resolve(canonicalHtmlDir, cleanRel);
+    if (!isStrictSubPath(imgCandidate, canonicalHtmlDir)) continue;
     const ext = extname(imgCandidate).toLowerCase();
     const mime = ASSET_MIME_BY_EXT[ext];
     if (!mime) continue;
 
     try {
       const realImgPath = await realpath(imgCandidate);
-      if (!isSubPathOrSame(realImgPath, parentCeiling)) continue;
+      if (!isStrictSubPath(realImgPath, canonicalHtmlDir)) continue;
       const st = await stat(realImgPath);
       if (!st.isFile() || st.size > MAX_BUNDLED_ASSET_BYTES) continue;
       if (totalInlinedBytes + Math.ceil(st.size * 1.37) > MAX_TOTAL_BUNDLED_BYTES)

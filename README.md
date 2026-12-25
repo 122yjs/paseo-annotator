@@ -78,8 +78,8 @@ See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream attributions
 ## Security & Privacy Model
 
 - **Sandboxed HTML files**: Paseo’s `HtmlFrame` runs the bundled document on web, desktop, iOS and Android with in-memory storage and no external network access by default.
-- **Symlink-safe asset bundling**: relative CSS and image inlining resolves `realpath` on both the asset and parent directory ceiling to prevent symlink traversal outside the allowed parent directory.
-- **URL snapshots** use the daemon host’s network. A local headless browser runs with a temporary profile and communicates over `--remote-debugging-pipe` without opening a debugging listener.
+- **Directory-scoped, symlink-safe asset bundling**: relative CSS and image inlining is restricted to the canonical directory of the HTML file (and its subdirectories), rejecting absolute paths, `..` traversal, and symlink escapes via `realpath`.
+- **Sandboxed URL snapshots**: URL snapshots use the daemon host’s network. A local headless browser always runs with its sandbox enabled, uses a temporary profile, and communicates over `--remote-debugging-pipe` without opening a debugging listener; if a sandboxed launch fails, it stops and surfaces a setup error instead of retrying unsandboxed.
 - **URL validation** in [`shared/annotations.ts`](./shared/annotations.ts) rejects submitted hostnames that match `0.0.0.0`, `::`, `metadata`, or `metadata.google.internal`, or start with `169.254.` or `fe80:`. Open only URLs you trust.
 
 ## Development

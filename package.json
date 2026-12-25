@@ -1,6 +1,6 @@
 {
   "name": "paseo-annotator",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Review interactive HTML in Paseo’s native HtmlFrame or annotate snapshots of local and public HTTP(S) URLs. Send pins and regions to your agent in English, Korean or Simplified Chinese.",
   "license": "MIT",
   "author": "122yjs",
