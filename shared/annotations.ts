@@ -41,26 +41,25 @@ export function isHttpPrototypeTarget(rawInput: string): boolean {
 
 export function isDisallowedPrototypeHostname(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (!host) return true;
   if (
-    host === "0.0.0.0" ||
-    host === "::ffff:0:0" ||
-    host === "::ffff:0.0.0.0" ||
+    !host ||
     host === "::" ||
+    host === "fd00:ec2::254" ||
     host === "metadata" ||
-    host === "metadata.google.internal"
-  ) {
-    return true;
-  }
-  if (
-    host.startsWith("169.254.") ||
-    host.startsWith("::ffff:a9fe:") ||
-    host.startsWith("::ffff:169.254.") ||
+    host === "metadata.google.internal" ||
     /^fe[89ab][0-9a-f]:/.test(host)
-  ) {
-    return true;
+  ) return true;
+
+  // URL.hostname writes mapped and NAT64 IPv4 addresses as two hex words.
+  // With NAT64, a zero high word can be part of the compressed "::".
+  if (/^64:ff9b::[0-9a-f]{0,4}$/.test(host)) return true;
+  const embedded = /^(?:::ffff:|64:ff9b::)([0-9a-f]{1,4}):[0-9a-f]{1,4}$/.exec(host);
+  if (embedded) {
+    const high = Number.parseInt(embedded[1], 16);
+    return high < 0x100 || high === 0xa9fe;
   }
-  return false;
+  const ipv4 = host.replace(/^(?:::ffff:|64:ff9b::)/, "");
+  return /^(?:0\.\d{1,3}|169\.254)\.\d{1,3}\.\d{1,3}$/.test(ipv4);
 }
 
 export function prototypeRenderer(

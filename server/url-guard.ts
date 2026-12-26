@@ -6,6 +6,14 @@ type Lookup = (host: string, options: LookupAllOptions) => Promise<LookupAddress
 let lookup: Lookup = dns.lookup;
 const dnsChecks = new Map<string, Promise<void>>();
 
+function parseUrl(raw: string): URL | null {
+  try {
+    return new URL(raw);
+  } catch {
+    return null;
+  }
+}
+
 export function setUrlLookupForTests(replacement: Lookup = dns.lookup): void {
   lookup = replacement;
   dnsChecks.clear();
@@ -41,7 +49,7 @@ async function checkDns(host: string): Promise<void> {
 }
 
 export async function assertAllowedUrl(raw: string, mainDocument = true): Promise<void> {
-  const url = URL.parse(raw);
+  const url = parseUrl(raw);
   if (!url) throw new Error("Blocked URL: invalid URL");
   if (!mainDocument && ["data:", "blob:", "about:"].includes(url.protocol)) return;
   if (url.protocol !== "http:" && url.protocol !== "https:") {
