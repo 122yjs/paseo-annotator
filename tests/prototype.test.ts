@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -49,6 +49,7 @@ import {
   renderMobilePrototypeRpc,
   submitPrototypeAnnotationsRpc,
   PROTOTYPE_HTML_CHUNK_CHARS,
+  type RenderMobilePrototypeOutput,
 } from "../shared/rpc";
 import {
   buildHeadlessBrowserArgs,
@@ -1522,5 +1523,193 @@ test("waits for late SPA paint before capturing a URL snapshot", async (t) => {
     disposeMobileRenderer();
     await new Promise<void>((r) => server.close(() => r()));
   }
+});
+
+const browserRequired = {
+  skip: !discoverHeadlessBrowserBinary() && "No local headless browser installed",
+};
+
+async function snapshotSite(
+  t: TestContext,
+  respond: (path: string, port: number, res: ServerResponse) => void,
+) {
+  const received: string[] = [];
+  const server = createServer((req, res) => {
+    const path = req.url!;
+    received.push(path);
+    if (path === "/favicon.ico" || path.startsWith("/blocked/")) {
+      res.writeHead(204).end();
+      return;
+    }
+    res.setHeader("Content-Type", path.endsWith(".js") ? "application/javascript" : "text/html");
+    respond(path, port, res);
+  });
+  server.on("upgrade", (req, socket) => {
+    received.push(req.url!);
+    socket.destroy();
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const port = addr.port;
+  t.after(async () => {
+    disposeMobileRenderer();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+  const params = {
+    resolvedPath: `http://127.0.0.1:${port}/`,
+    sourceKind: "url" as const,
+    viewportWidth: 390,
+    cleanChrome: false,
+  };
+  return { params, received };
+}
+
+function assertNoBlockedHits(t: TestContext, received: string[]) {
+  const hits = received.filter((path) => path.startsWith("/blocked/"));
+  t.diagnostic(`Blocked destination hits: ${hits.length}. Received: ${received.join(", ")}`);
+  assert.deepEqual(hits, []);
+}
+
+function clickBox(snap: RenderMobilePrototypeOutput, selector: string) {
+  const box = snap.hitBoxes.find((item) => item.selector === selector);
+  assert.ok(box, `Missing ${selector} on ${snap.pageTitle}`);
+  return { clickXPct: box.xPct + box.wPct / 2, clickYPct: box.yPct + box.hPct / 2 };
+}
+
+test("URL guard: cross-origin iframe requests and document navigation", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (path, port, res) => {
+    if (path === "/") {
+      res.end(`<iframe src="http://localhost:${port}/frame"></iframe>`);
+      return;
+    }
+    res.end(`<body><script>
+      const image = new Promise(done => {
+        const img = new Image();
+        img.onload = img.onerror = done;
+        img.src = "http://0.0.0.0:${port}/blocked/frame-image";
+      });
+      const request = fetch("http://0.0.0.0:${port}/blocked/frame-fetch", {mode:"no-cors"}).catch(() => {});
+      Promise.all([image, request]).then(() => location.href = "http://0.0.0.0:${port}/blocked/frame-nav");
+    </script></body>`);
+  });
+  await assert.rejects(renderMobilePrototypeSnapshot(params), /Blocked URL host: 0\.0\.0\.0/);
+  assert.ok(received.includes("/frame"));
+  assertNoBlockedHits(t, received);
+});
+
+test("URL guard: WebSocket, SharedWorker, ServiceWorker and popup requests", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (path, port, res) => {
+    const target = `http://0.0.0.0:${port}/blocked`;
+    if (path === "/shared.js") {
+      res.end(`onconnect = e => {
+        fetch("${target}/shared", {mode:"no-cors"}).catch(() => {}).then(() => e.ports[0].postMessage("done"));
+      };`);
+    } else if (path === "/service.js") {
+      res.end(`self.addEventListener("install", e => e.waitUntil(
+        fetch("${target}/service", {mode:"no-cors"}).catch(() => {}).then(() => fetch("/installed"))
+      ));`);
+    } else if (path === "/installed") {
+      res.end("ok");
+    } else {
+      res.end(`<meta name="viewport" content="width=device-width"><title>Completed</title><div id="links" hidden>
+        <button id="open" onclick="document.title='opened'; window.open('${target}/open')">Open</button>
+        <a id="blank" target="_blank" href="${target}/blank" onclick="document.title='clicked'">New tab</a>
+      </div><script>
+        const shared = new SharedWorker("/shared.js");
+        const message = new Promise(done => shared.port.onmessage = done)
+          .then(() => document.title += " shared");
+        const installed = navigator.serviceWorker.register("/service.js").then(() => navigator.serviceWorker.ready)
+          .then(() => document.title += " service");
+        const denied = new Promise(done => document.addEventListener("securitypolicyviolation", e => {
+          if (e.effectiveDirective === "connect-src" && e.blockedURI.split(":")[0] === "ws") done();
+        })).then(() => document.title += " socket");
+        new WebSocket("ws://0.0.0.0:${port}/blocked/socket");
+        new WebSocket("ws://127.0.0.1:${port}/hmr");
+        Promise.all([message, installed, denied]).then(() => document.getElementById("links").hidden = false);
+      </script>`);
+    }
+  });
+  t.after(() => assertNoBlockedHits(t, received));
+  const start = await renderMobilePrototypeSnapshot(params);
+  assert.ok(received.includes("/installed"), "service worker finished its request");
+  assert.ok(received.includes("/hmr"), "loopback socket reached the upgrade handler");
+  const opened = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(start, "button#open") });
+  assert.equal(opened.pageTitle, "opened");
+  const clicked = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(opened, "a#blank") });
+  assert.equal(clicked.pageTitle, "clicked");
+});
+
+test("URL guard: reject a subresource and a redirect after a click", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (path, port, res) => {
+    if (path === "/redirect") {
+      res.writeHead(302, { Location: `http://0.0.0.0:${port}/blocked/click` }).end();
+    } else {
+      res.end(`<meta name="viewport" content="width=device-width">
+        <img src="http://0.0.0.0:${port}/blocked/image"><a id="go" href="/redirect">Go</a>`);
+    }
+  });
+  const start = await renderMobilePrototypeSnapshot(params);
+  await assert.rejects(renderMobilePrototypeSnapshot({
+    ...params, ...clickBox(start, "a#go"),
+  }), /Blocked URL host: 0\.0\.0\.0/);
+  assertNoBlockedHits(t, received);
+});
+
+test("URL guard: block link-local, zero-net, metadata and NAT64 destinations", async () => {
+  for (const host of ["[fe90::1]", "[febf::1]", "0.0.0.1", "[fd00:ec2::254]", "[64:ff9b::a9fe:a9fe]"]) {
+    await assert.rejects(urlGuard.assertAllowedUrl(`http://${host}/`), /Blocked URL host/);
+  }
+});
+
+test("URL guard: switching to an HTML file leaves the URL session behind", browserRequired, async (t) => {
+  const { params } = await snapshotSite(t, (_path, _port, res) => res.end("<h1>Live page</h1>"));
+  await renderMobilePrototypeSnapshot(params);
+  const root = mkdtempSync(join(tmpdir(), "html-proto-switch-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, "index.html");
+  writeFileSync(file, "<title>File preview</title><button id='local'>Local</button>");
+  const snap = await renderMobilePrototypeSnapshot({ ...params, resolvedPath: file, sourceKind: "file" });
+  assert.equal(snap.pageTitle, "File preview");
+  assert.ok(snap.hitBoxes.some((box) => box.selector === "button#local"));
+});
+
+test("URL guard: cancelling the first of two rapid navigations keeps the second page", browserRequired, async (t) => {
+  let resume: (() => void) | undefined;
+  urlGuard.setUrlLookupForTests(async () => {
+    await new Promise<void>((resolve) => { resume = resolve; });
+    return [{ address: "127.0.0.1", family: 4 }];
+  });
+  t.after(() => urlGuard.setUrlLookupForTests());
+  const { params } = await snapshotSite(t, (path, port, res) => {
+    if (path === "/second") {
+      resume?.();
+      res.end("<title>Second</title><h1>Ready</h1>");
+    } else {
+      res.end(`<script>
+        location.href = "http://localhost:${port}/first";
+        setTimeout(() => location.replace("/second"), 50);
+      </script>`);
+    }
+  });
+  const snap = await renderMobilePrototypeSnapshot(params);
+  assert.ok(resume, "first navigation reached DNS before cancellation");
+  assert.equal(snap.pageTitle, "Second");
+});
+
+test("URL guard: clicking a closed port keeps the browser error page", browserRequired, async (t) => {
+  const closed = createServer();
+  await new Promise<void>((r) => closed.listen(0, "127.0.0.1", () => r()));
+  const addr = closed.address();
+  assert.ok(addr && typeof addr !== "string");
+  const { params } = await snapshotSite(t, (_path, _port, res) => {
+    res.end(`<meta name="viewport" content="width=device-width">
+      <a id="offline" href="http://127.0.0.1:${addr.port}/">Offline</a>`);
+  });
+  await new Promise<void>((r) => closed.close(() => r()));
+  const start = await renderMobilePrototypeSnapshot(params);
+  const snap = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(start, "a#offline") });
+  assert.match(snap.imageDataUri, /^data:image\/jpeg;base64,.+/);
+  assert.ok(!snap.hitBoxes.some((box) => box.selector === "a#offline"));
 });
 // end of tests
