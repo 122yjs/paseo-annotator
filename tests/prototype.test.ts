@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import childProcess from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -12,7 +13,7 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 
 type PaseoApi = PluginHandlerContext["paseo"];
@@ -57,6 +58,7 @@ import {
   renderMobilePrototypeSnapshot,
   setCustomBrowserExecutablePath,
 } from "../server/mobile-renderer";
+import * as urlGuard from "../server/url-guard";
 import {
   getBundledSkillsStatus,
   manageBundledSkills,
@@ -1274,6 +1276,75 @@ test("supports Korean (ko) locale keys, web instrumentation copy, and feedback m
   assert.equal(parsedApproved.overallNote, undefined);
 });
 
+test("rejects blocked DNS answers before launching the URL snapshot browser", async (t) => {
+  const launch = t.mock.method(childProcess, "spawn");
+  t.after(() => urlGuard.setUrlLookupForTests());
+  for (const address of ["169.254.169.254", "::ffff:169.254.169.254", "fe80::1"]) {
+    urlGuard.setUrlLookupForTests(async () => [
+      { address: "127.0.0.1", family: 4 },
+      { address, family: address.includes(":") ? 6 : 4 },
+    ]);
+    await assert.rejects(renderMobilePrototypeSnapshot({
+      resolvedPath: "https://preview.test/",
+      sourceKind: "url",
+      viewportWidth: 390,
+      cleanChrome: false,
+    }), /unsafe DNS result/);
+  }
+  assert.equal(launch.mock.callCount(), 0);
+});
+
+async function expectBlockedSnapshot(t: TestContext, reason: RegExp, redirect?: string) {
+  if (!discoverHeadlessBrowserBinary()) {
+    t.skip("No local headless browser installed");
+    return;
+  }
+  const launch = t.mock.method(childProcess, "spawn");
+  const server = createServer((_req, res) => {
+    if (redirect) res.writeHead(302, { Location: redirect });
+    else res.writeHead(200, { "Content-Type": "text/html" });
+    res.end("<h1>Preview</h1>");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  try {
+    const addr = server.address();
+    assert.ok(addr && typeof addr !== "string");
+    await assert.rejects(renderMobilePrototypeSnapshot({
+      resolvedPath: `http://127.0.0.1:${addr.port}/`,
+      sourceKind: "url",
+      viewportWidth: 390,
+      cleanChrome: false,
+    }), reason);
+    assert.equal(launch.mock.calls[0]?.result?.killed, true, "blocked session must be closed");
+  } finally {
+    disposeMobileRenderer();
+    await new Promise<void>((r) => server.close(() => r()));
+  }
+}
+
+test("blocks a 302 to cloud metadata and closes the URL session", async (t) => {
+  await expectBlockedSnapshot(t, /Blocked URL host: 169\.254\.169\.254/,
+    "http://169.254.169.254/latest/meta-data/");
+});
+
+test("blocks a 302 to a local file", async (t) => {
+  await expectBlockedSnapshot(t, /Blocked URL scheme: file:/, "file:///etc/hosts");
+});
+
+test("discards the snapshot and closes the session on a blocked response IP", async (t) => {
+  const check = urlGuard.assertAllowedRemoteAddress;
+  t.mock.method(urlGuard, "assertAllowedRemoteAddress", (ip?: string) =>
+    check(ip === "127.0.0.1" ? "169.254.169.254" : ip));
+  await expectBlockedSnapshot(t, /remote IP: 169\.254\.169\.254/);
+});
+
+test("discards the snapshot and closes the session on a disallowed final URL", async (t) => {
+  const check = urlGuard.assertAllowedFinalUrl;
+  t.mock.method(urlGuard, "assertAllowedFinalUrl", (href: string) =>
+    check(href.startsWith("http://127.0.0.1:") ? "file:///etc/hosts" : href));
+  await expectBlockedSnapshot(t, /Blocked URL scheme: file:/);
+});
+
 test("supports http(s) URL normalization, sidecar persistence, and live headless snapshot interaction while keeping file mode intact", async () => {
   assert.equal(
     normalizePrototypeUrl("127.0.0.1:52761"),
@@ -1306,7 +1377,7 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
       "<body style='margin:0;padding:16px;font-family:sans-serif'>",
       "<div data-screen='시장'>",
       "<h1 id='heading'>초기 화면</h1>",
-      "<button id='goBtn' data-part='다음 단계 버튼' style='width:200px;height:48px' onclick=\"document.getElementById('heading').textContent='전환 완료'\">다음 단계</button>",
+      "<button id='goBtn' data-part='다음 단계 버튼' style='width:200px;height:48px' onclick=\"document.title=document.getElementById('heading').textContent='전환 완료'\">다음 단계</button>",
       "</div></body></html>",
     ].join(""));
   });
@@ -1402,6 +1473,7 @@ test("supports http(s) URL normalization, sidecar persistence, and live headless
         clickYPct: btnBox.yPct + btnBox.hPct / 2,
       });
       assert.equal(snap2.imageDataUri.startsWith("data:image/jpeg;base64,"), true);
+      assert.equal(snap2.pageTitle, "전환 완료");
       assert.notEqual(snap2.imageDataUri, snap1.imageDataUri);
     }
   } finally {
