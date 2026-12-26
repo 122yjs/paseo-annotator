@@ -489,29 +489,56 @@ export function instrumentHtmlForWebAnnotator(
     return cls.length ? tag + "." + cls.join(".") : tag;
   }
 
+  function isScreenElHidden(el) {
+    var st = window.getComputedStyle(el);
+    return st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0 ||
+      el.classList.contains("hidden") || el.classList.contains("hidden-el");
+  }
+
+  function getScreenRect(el) {
+    if (window.getComputedStyle(el).display !== "contents") return el.getBoundingClientRect();
+    var left = Infinity;
+    var top = Infinity;
+    var right = -Infinity;
+    var bottom = -Infinity;
+    for (var i = 0; i < el.children.length; i++) {
+      var child = el.children[i];
+      if (isScreenElHidden(child)) continue;
+      var rect = getScreenRect(child);
+      if (!rect || rect.width <= 0 || rect.height <= 0) continue;
+      left = Math.min(left, rect.left);
+      top = Math.min(top, rect.top);
+      right = Math.max(right, rect.right);
+      bottom = Math.max(bottom, rect.bottom);
+    }
+    if (left === Infinity) return null;
+    return { left: left, top: top, right: right, bottom: bottom, width: right - left, height: bottom - top };
+  }
+
   function isScreenElVisible(el) {
     var cur = el;
     while (cur && cur !== document.documentElement) {
-      var st = window.getComputedStyle(cur);
-      if (cur === el && st.display === "contents") return false;
-      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return false;
-      if (cur.classList && (cur.classList.contains("hidden") || cur.classList.contains("hidden-el"))) return false;
+      if (isScreenElHidden(cur)) return false;
       cur = cur.parentElement;
     }
-    var r = el.getBoundingClientRect();
-    return r.width >= 20 && r.height >= 20;
+    var r = getScreenRect(el);
+    return !!r && r.width >= 20 && r.height >= 20;
   }
 
   function resolveScreenHost(target) {
     if (target && target.closest) {
       var ds = target.closest("[data-screen]");
-      while (ds && !isScreenElVisible(ds)) {
+      var host = null;
+      var screenName;
+      while (ds) {
+        var name = cleanText(ds.getAttribute("data-screen"), 80) || I18N.screenFallback;
+        if ((!host || name === screenName) && isScreenElVisible(ds)) {
+          host = ds;
+          screenName = name;
+        }
         ds = ds.parentElement && ds.parentElement.closest("[data-screen]");
       }
-      if (ds) {
-        var screenName = cleanText(ds.getAttribute("data-screen"), 80) || I18N.screenFallback;
-        return { el: findHostForScreenName(screenName), name: screenName };
-      }
+      if (host) return { el: host, name: screenName };
     }
     var visibleScreens = [];
     var allScreens = document.querySelectorAll("[data-screen]");
@@ -520,7 +547,7 @@ export function instrumentHtmlForWebAnnotator(
         visibleScreens.push(allScreens[i]);
       }
     }
-    if (visibleScreens.length === 1) {
+    if (visibleScreens.length === 1 && (!target || visibleScreens[0].contains(target))) {
       return {
         el: visibleScreens[0],
         name: cleanText(visibleScreens[0].getAttribute("data-screen"), 80) || I18N.screenFallback
@@ -600,14 +627,22 @@ export function instrumentHtmlForWebAnnotator(
       return document.body || document.documentElement;
     }
     var visibleNodes = [];
+    var bestMatch = null;
+    var bestArea = 0;
     for (var i = 0; i < nodes.length; i++) {
       if (!isScreenElVisible(nodes[i])) continue;
       var val = cleanText(nodes[i].getAttribute("data-screen"), 80) || I18N.screenFallback;
       if (val === screenName) {
-        return nodes[i];
+        var exactRect = getScreenRect(nodes[i]);
+        var exactArea = exactRect.width * exactRect.height;
+        if (exactArea > bestArea) {
+          bestMatch = nodes[i];
+          bestArea = exactArea;
+        }
       }
       visibleNodes.push({ el: nodes[i], val: val });
     }
+    if (bestMatch) return bestMatch;
     var prefix = String(screenName || "").split("·")[0].trim();
     if (prefix) {
       for (var j = 0; j < visibleNodes.length; j++) {
@@ -616,9 +651,8 @@ export function instrumentHtmlForWebAnnotator(
         }
       }
     }
-    var docTitle = cleanText(document.title, 60);
-    if (docTitle && screenName === docTitle) {
-      return visibleNodes.length === 1 ? visibleNodes[0].el : (document.body || document.documentElement);
+    if (screenName === (cleanText(document.title, 60) || I18N.mainScreenFallback)) {
+      return document.body || document.documentElement;
     }
     return null;
   }
@@ -630,7 +664,7 @@ export function instrumentHtmlForWebAnnotator(
       var docH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0, window.innerHeight, 1);
       return { left: 0, top: 0, width: docW, height: docH };
     }
-    var rect = hostEl.getBoundingClientRect();
+    var rect = getScreenRect(hostEl);
     return {
       left: rect.left + window.scrollX,
       top: rect.top + window.scrollY,
@@ -765,14 +799,13 @@ export function instrumentHtmlForWebAnnotator(
   function repositionOverlays() {
     for (var i = 0; i < overlayItems.length; i++) {
       var item = overlayItems[i];
-      var isAct = state.activePinId === item.pin.id;
       var host = findHostForScreenName(item.pin.screen);
-      if (!host && !isAct) {
+      if (!host) {
         item.el.style.display = "none";
         continue;
       }
       item.el.style.display = "";
-      var box = getHostPageBox(host || document.body || document.documentElement);
+      var box = getHostPageBox(host);
       item.el.style.left = Math.round((box.left + (item.pin.xPct / 100) * box.width) * 10) / 10 + "px";
       item.el.style.top = Math.round((box.top + (item.pin.yPct / 100) * box.height) * 10) / 10 + "px";
       if (item.pin.kind === "box" && item.pin.wPct && item.pin.hPct) {
@@ -856,7 +889,7 @@ export function instrumentHtmlForWebAnnotator(
         yPct: clampPct(((clientY + window.scrollY) / docH) * 100)
       };
     }
-    var rect = hostEl.getBoundingClientRect();
+    var rect = getScreenRect(hostEl);
     return {
       xPct: clampPct(((clientX - rect.left) / Math.max(rect.width, 1)) * 100),
       yPct: clampPct(((clientY - rect.top) / Math.max(rect.height, 1)) * 100)
