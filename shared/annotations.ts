@@ -39,7 +39,7 @@ export function isHttpPrototypeTarget(rawInput: string): boolean {
   return /^https?:\/\//i.test(rawInput.trim());
 }
 
-function isDisallowedPrototypeHostname(hostname: string): boolean {
+export function isDisallowedPrototypeHostname(hostname: string): boolean {
   const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   if (!host) return true;
   if (
@@ -56,7 +56,7 @@ function isDisallowedPrototypeHostname(hostname: string): boolean {
     host.startsWith("169.254.") ||
     host.startsWith("::ffff:a9fe:") ||
     host.startsWith("::ffff:169.254.") ||
-    host.startsWith("fe80:")
+    /^fe[89ab][0-9a-f]:/.test(host)
   ) {
     return true;
   }

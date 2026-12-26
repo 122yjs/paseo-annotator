@@ -8,6 +8,11 @@ import {
   getCachedBundledPrototype,
   resolvePrototypeTarget,
 } from "./prototype-service";
+import {
+  assertAllowedFinalUrl,
+  assertAllowedRemoteAddress,
+  assertAllowedUrl,
+} from "./url-guard";
 
 const CLEAN_CHROME_CSS = `
   .topbar:has(#toggleAnnotateBtn),
@@ -159,6 +164,30 @@ interface CdpPendingCall {
   reject: (err: Error) => void;
 }
 
+interface PageSession {
+  sessionId: string;
+  frameId: string;
+  loadedKey: string;
+  docWidth: number;
+  docHeight: number;
+  /** Last Emulation.setDeviceMetricsOverride applied, to skip redundant relayouts. */
+  metricsKey: string;
+  urlMode: boolean;
+  navigationChecks: Set<Promise<void>>;
+  blocked?: Error;
+  stopping?: Promise<void>;
+}
+
+interface PausedRequest {
+  requestId: string;
+  request: { url: string };
+  resourceType: string;
+  frameId: string;
+  responseStatusCode?: number;
+  responseErrorReason?: string;
+  responseHeaders?: Array<{ name: string; value: string }>;
+}
+
 export function buildHeadlessBrowserArgs(profileDir: string): string[] {
   return [
     "--headless",
@@ -196,15 +225,7 @@ class ZeroPortPipeBrowser {
   private nextId = 1;
   private pending = new Map<number, CdpPendingCall>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
-  private pageSession: {
-    sessionId: string;
-    frameId: string;
-    loadedKey: string;
-    docWidth: number;
-    docHeight: number;
-    /** Last Emulation.setDeviceMetricsOverride applied, to skip redundant relayouts. */
-    metricsKey: string;
-  } | null = null;
+  private pageSession: PageSession | null = null;
   private mutex: Promise<void> = Promise.resolve();
 
   private touchIdleTimer(): void {
@@ -248,13 +269,10 @@ class ZeroPortPipeBrowser {
     this.cleanupTempProfile();
   }
 
-  private async ensureStarted(): Promise<{ sessionId: string; frameId: string }> {
+  private async ensureStarted(): Promise<PageSession> {
     this.touchIdleTimer();
     if (this.proc && this.pipeWrite && this.pageSession) {
-      return {
-        sessionId: this.pageSession.sessionId,
-        frameId: this.pageSession.frameId,
-      };
+      return this.pageSession;
     }
 
     this.dispose();
@@ -273,9 +291,7 @@ class ZeroPortPipeBrowser {
     }
   }
 
-  private async launchSandboxed(
-    binary: string,
-  ): Promise<{ sessionId: string; frameId: string }> {
+  private async launchSandboxed(binary: string): Promise<PageSession> {
     const profileDir = mkdtempSync(join(tmpdir(), "paseo-proto-cdp-"));
     this.tempProfileDir = profileDir;
 
@@ -304,6 +320,9 @@ class ZeroPortPipeBrowser {
         try {
           const msg = JSON.parse(raw) as {
             id?: number;
+            method?: string;
+            params?: Record<string, unknown>;
+            sessionId?: string;
             result?: Record<string, unknown>;
             error?: { message?: string };
           };
@@ -315,6 +334,8 @@ class ZeroPortPipeBrowser {
             } else {
               entry.resolve(msg.result ?? {});
             }
+          } else if (msg.method && msg.params && msg.sessionId) {
+            this.onCdpEvent(msg.sessionId, msg.method, msg.params);
           }
         } catch {
           // ignore malformed event frame
@@ -372,9 +393,91 @@ class ZeroPortPipeBrowser {
       docWidth: 414,
       docHeight: 800,
       metricsKey: "",
+      urlMode: false,
+      navigationChecks: new Set(),
     };
     this.touchIdleTimer();
-    return { sessionId, frameId };
+    return this.pageSession;
+  }
+
+  private async enableUrlGuard(page: PageSession): Promise<void> {
+    page.urlMode = true;
+    await this.sendCdp("Network.enable", {}, page.sessionId);
+    // A redirect to a local file may never produce a second request event.
+    await this.sendCdp("Fetch.enable", {
+      patterns: [
+        { urlPattern: "*", requestStage: "Request" },
+        { urlPattern: "*", requestStage: "Response" },
+      ],
+    }, page.sessionId);
+  }
+
+  private stopPage(page: PageSession): Promise<void> {
+    if (this.pageSession !== page) return Promise.resolve();
+    return page.stopping ??= this.sendCdp("Page.stopLoading", {}, page.sessionId)
+      .catch(() => {})
+      .then(() => {
+        if (this.pageSession === page) this.dispose();
+      });
+  }
+
+  private onCdpEvent(
+    sessionId: string,
+    method: string,
+    params: Record<string, unknown>,
+  ): void {
+    const page = this.pageSession;
+    if (!page?.urlMode || page.sessionId !== sessionId) return;
+    if (method === "Fetch.requestPaused") {
+      const event = params as unknown as PausedRequest;
+      const main = event.resourceType === "Document" && event.frameId === page.frameId;
+      const check = this.handlePausedRequest(page, event, main);
+      if (main) {
+        page.navigationChecks.add(check);
+        void check.then(() => page.navigationChecks.delete(check));
+      }
+    } else if (method === "Network.responseReceived") {
+      const response = params.response as { remoteIPAddress?: string };
+      try {
+        assertAllowedRemoteAddress(response.remoteIPAddress);
+      } catch (err) {
+        page.blocked ??= err as Error;
+        void this.stopPage(page);
+      }
+    }
+  }
+
+  private async handlePausedRequest(
+    page: PageSession,
+    event: PausedRequest,
+    main: boolean,
+  ): Promise<void> {
+    try {
+      if (page.blocked) throw page.blocked;
+      if (event.responseStatusCode === undefined && !event.responseErrorReason) {
+        await assertAllowedUrl(event.request.url, main);
+      } else if ([301, 302, 303, 307, 308].includes(event.responseStatusCode ?? 0)) {
+        const location = event.responseHeaders?.find(
+          (header) => header.name.toLowerCase() === "location",
+        );
+        if (location) {
+          await assertAllowedUrl(new URL(location.value, event.request.url).href, main);
+        }
+      }
+      if (this.pageSession !== page) return;
+      await this.sendCdp("Fetch.continueRequest", { requestId: event.requestId }, page.sessionId);
+    } catch (err) {
+      if (this.pageSession !== page) return;
+      if (main) {
+        const reason = err instanceof Error ? err.message : String(err);
+        page.blocked ??= new Error(`URL navigation failed: ${reason}`);
+      }
+      await this.sendCdp("Fetch.failRequest", {
+        requestId: event.requestId,
+        errorReason: "BlockedByClient",
+      }, page.sessionId).catch(() => {});
+      if (main) await this.stopPage(page);
+    }
   }
 
   private sendCdp(
@@ -441,12 +544,14 @@ class ZeroPortPipeBrowser {
    * (node count, text length, scroll height) has been stable for two polls,
    * then let web fonts finish. Bounded so a busy page still renders.
    */
-  private async waitForUrlRenderSettled(sessionId: string): Promise<void> {
+  private async waitForUrlRenderSettled(page: PageSession): Promise<void> {
+    const { sessionId } = page;
     const deadline = Date.now() + 6_000;
     let lastSig = "";
     let stablePolls = 0;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 120));
+      if (page.blocked) throw page.blocked;
       const res = await this.sendCdp(
         "Runtime.evaluate",
         {
@@ -522,18 +627,13 @@ class ZeroPortPipeBrowser {
     scrollYPct?: number;
     resetSession?: boolean;
   }): Promise<RenderMobilePrototypeOutput> {
-    return this.runSerialized(async () => {
-      const { sessionId, frameId } = await this.ensureStarted();
-      const targetVpH = Math.max(
-        480,
-        Math.min(2400, Math.round(params.viewportHeight || 520)),
-      );
-      const key = `${params.sourceKind}|${params.resolvedPath}|${params.modifiedAt}|${params.viewportWidth}x${targetVpH}|${params.cleanChrome ? "clean" : "raw"}`;
-
-      const needsReload =
-        params.resetSession ||
-        !this.pageSession ||
-        this.pageSession.loadedKey !== key;
+    const targetVpH = Math.max(
+      480,
+      Math.min(2400, Math.round(params.viewportHeight || 520)),
+    );
+    const key = `${params.sourceKind}|${params.resolvedPath}|${params.modifiedAt}|${params.viewportWidth}x${targetVpH}|${params.cleanChrome ? "clean" : "raw"}`;
+    const render = async (page: PageSession, needsReload: boolean) => {
+      const { sessionId, frameId } = page;
 
       if (needsReload) {
         await this.applyDeviceMetrics(sessionId, {
@@ -544,6 +644,7 @@ class ZeroPortPipeBrowser {
         });
 
         if (params.sourceKind === "url") {
+          if (!page.urlMode) await this.enableUrlGuard(page);
           const navRes = await this.sendCdp(
             "Page.navigate",
             { url: params.resolvedPath },
@@ -558,7 +659,7 @@ class ZeroPortPipeBrowser {
             );
           }
 
-          await this.waitForUrlRenderSettled(sessionId);
+          await this.waitForUrlRenderSettled(page);
         } else {
           let htmlToLoad = params.cleanChrome
             ? params.bundledHtml.replace(
@@ -757,6 +858,12 @@ class ZeroPortPipeBrowser {
         await new Promise((r) => setTimeout(r, 35));
       }
 
+      // A click can start a navigation whose DNS check outlasts the tap delay.
+      if (page.urlMode) {
+        await Promise.all(page.navigationChecks);
+        if (page.blocked) throw page.blocked;
+      }
+
       // Extract exact DOM HitBoxes + currently visible [data-screen] names
       const hitRes = await this.sendCdp(
         "Runtime.evaluate",
@@ -856,7 +963,7 @@ class ZeroPortPipeBrowser {
               });
               if (boxes.length >= 180) break;
             }
-            return { boxes, activeScreens, pageTitle };
+            return { boxes, activeScreens, pageTitle, href: window.location.href };
           })()`,
           returnByValue: true,
         },
@@ -864,12 +971,13 @@ class ZeroPortPipeBrowser {
       );
 
       const evalVal = ((hitRes.result as {
-        value?: { boxes?: DomHitBox[]; activeScreens?: string[]; pageTitle?: string };
+        value?: { boxes?: DomHitBox[]; activeScreens?: string[]; pageTitle?: string; href?: string };
       })?.value) ?? {};
       const hitBoxes = evalVal.boxes ?? [];
       const activeScreens = evalVal.activeScreens ?? [];
       const pageTitle = evalVal.pageTitle ?? "";
 
+      if (page.urlMode) await assertAllowedFinalUrl(evalVal.href);
       const shotRes = await this.sendCdp(
         "Page.captureScreenshot",
         {
@@ -899,6 +1007,27 @@ class ZeroPortPipeBrowser {
         activeScreens,
         pageTitle,
       };
+    };
+
+    return this.runSerialized(async () => {
+      const needsReload = !!params.resetSession || this.pageSession?.loadedKey !== key;
+      if (params.sourceKind === "url" && needsReload) {
+        await assertAllowedUrl(params.resolvedPath);
+      }
+      // Never leave a live URL document running with interception disabled.
+      if (params.sourceKind === "file" && this.pageSession?.urlMode) this.dispose();
+      const page = await this.ensureStarted();
+      try {
+        const snapshot = await render(page, needsReload);
+        if (page.urlMode) {
+          await Promise.all(page.navigationChecks);
+          if (page.blocked) throw page.blocked;
+        }
+        return snapshot;
+      } catch (err) {
+        if (params.sourceKind === "url") await this.stopPage(page);
+        throw page.blocked ?? err;
+      }
     });
   }
 }
