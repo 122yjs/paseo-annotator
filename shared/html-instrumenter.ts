@@ -493,6 +493,7 @@ export function instrumentHtmlForWebAnnotator(
     var cur = el;
     while (cur && cur !== document.documentElement) {
       var st = window.getComputedStyle(cur);
+      if (cur === el && st.display === "contents") return false;
       if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return false;
       if (cur.classList && (cur.classList.contains("hidden") || cur.classList.contains("hidden-el"))) return false;
       cur = cur.parentElement;
@@ -504,11 +505,12 @@ export function instrumentHtmlForWebAnnotator(
   function resolveScreenHost(target) {
     if (target && target.closest) {
       var ds = target.closest("[data-screen]");
+      while (ds && !isScreenElVisible(ds)) {
+        ds = ds.parentElement && ds.parentElement.closest("[data-screen]");
+      }
       if (ds) {
-        return {
-          el: ds,
-          name: cleanText(ds.getAttribute("data-screen"), 80) || I18N.screenFallback
-        };
+        var screenName = cleanText(ds.getAttribute("data-screen"), 80) || I18N.screenFallback;
+        return { el: findHostForScreenName(screenName), name: screenName };
       }
     }
     var visibleScreens = [];
@@ -600,7 +602,7 @@ export function instrumentHtmlForWebAnnotator(
     var visibleNodes = [];
     for (var i = 0; i < nodes.length; i++) {
       if (!isScreenElVisible(nodes[i])) continue;
-      var val = cleanText(nodes[i].getAttribute("data-screen"), 80);
+      var val = cleanText(nodes[i].getAttribute("data-screen"), 80) || I18N.screenFallback;
       if (val === screenName) {
         return nodes[i];
       }
