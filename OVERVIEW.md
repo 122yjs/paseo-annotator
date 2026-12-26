@@ -27,11 +27,13 @@ Requires Paseo 0.20.0 or later on macOS, Linux, or Windows. No accounts, API key
 
 When you open a URL, the plugin starts a local headless browser subprocess. It loads the page and its resources over **the daemon host’s network**, so `localhost` refers to that host. The browser uses a temporary profile, communicates over `--remote-debugging-pipe` with zero listening ports, and always runs with Chromium's sandbox enabled; if a sandboxed launch fails (for example, as `root` or without unprivileged user namespaces on Linux), it stops and reports a setup error instead of retrying unsandboxed. Only open trusted URLs.
 
-The main page must use HTTP or HTTPS, including after a redirect or click. The plugin checks outgoing requests and redirect `Location` headers. Subresources can also use `data:`, `blob:`, and `about:`. Localhost, loopback and private LAN development servers remain accessible.
+The main page must use HTTP(S), including after clicks and redirects. The plugin checks outgoing requests and redirect `Location` headers. Subresources can also use `data:`, `blob:` and `about:`. Loopback and private LAN HTTP(S) servers remain accessible.
 
-The plugin blocks `metadata` and `metadata.google.internal` regardless of case or a trailing dot, plus `0.0.0.0`, `::`, `169.254.0.0/16`, `fe80::/10` and IPv4-mapped IPv6 forms of blocked addresses. It caches system DNS results briefly and rejects requests if any address is blocked or the lookup fails or times out.
+The plugin rejects `metadata` and `metadata.google.internal` regardless of case or a trailing dot. It blocks `0.0.0.0/8`, `169.254.0.0/16`, `::`, `fe80::/10`, `fd00:ec2::254` and blocked IPv4 addresses encoded as IPv4-mapped IPv6 or NAT64 (`64:ff9b::/96`). System DNS results are cached briefly. A blocked answer, lookup failure or timeout stops the request.
 
-The plugin checks the remote IP when Chromium reports a response and the final page URL just before each snapshot. If either check fails, it stops loading, closes the session and returns no image. A response arrives after the connection has been made, so these checks cannot prevent every connection caused by DNS rebinding.
+Checks cover cross-origin iframes and dedicated, shared and service workers. Chromium bypasses service workers when loading pages. The plugin suppresses popup calls to `window.open` and closes new tabs. It preserves the site's CSP and adds a loopback-only WebSocket policy (`connect-src`) to response headers and HTML documents.
+
+A blocked page or iframe navigation, a blocked response IP (including a redirect hop), or an unsafe final URL before capture ends the session without an image. Other blocked requests fail individually. DNS rebinding can cause a connection before Chromium reports the remote IP. WebRTC and other UDP traffic fall outside HTTP interception.
 
 ## Capabilities, data access, and limits
 
