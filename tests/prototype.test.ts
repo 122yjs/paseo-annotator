@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import childProcess from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -11,6 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -1546,7 +1548,11 @@ async function snapshotSite(
   });
   server.on("upgrade", (req, socket) => {
     received.push(req.url!);
-    socket.destroy();
+    const accept = createHash("sha1")
+      .update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+      .digest("base64");
+    socket.end("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n" +
+      `Connection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
   const addr = server.address();
@@ -1577,10 +1583,65 @@ function clickBox(snap: RenderMobilePrototypeOutput, selector: string) {
   return { clickXPct: box.xPct + box.wPct / 2, clickYPct: box.yPct + box.hPct / 2 };
 }
 
-test("URL guard: cross-origin iframe requests and document navigation", browserRequired, async (t) => {
+test("URL guard: capture a response with an empty HTTP status phrase", browserRequired, async (t) => {
+  const server = createTcpServer((socket) => {
+    socket.once("data", () => socket.end(
+      "HTTP/1.1 200 \r\nContent-Type: text/html\r\nConnection: close\r\n\r\n" +
+      "<title>Empty phrase</title><h1>Ready</h1>",
+    ));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  t.after(async () => {
+    disposeMobileRenderer();
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== "string");
+  const snap = await renderMobilePrototypeSnapshot({
+    resolvedPath: `http://127.0.0.1:${addr.port}/`,
+    sourceKind: "url",
+    viewportWidth: 390,
+    cleanChrome: false,
+  });
+  assert.equal(snap.pageTitle, "Empty phrase");
+});
+
+test("URL guard: short-lived workers and iframes do not delay capture until CDP timeout", browserRequired, async (t) => {
+  const { params } = await snapshotSite(t, (path, port, res) => {
+    if (path !== "/") {
+      res.end("");
+      return;
+    }
+    res.end(`<body><script>
+      let count = 0;
+      const interval = setInterval(() => {
+        const worker = new Worker("/short.js");
+        const frame = document.createElement("iframe");
+        frame.src = "http://localhost:${port}/short";
+        document.body.appendChild(frame);
+        worker.terminate();
+        frame.remove();
+        if (++count === 20) {
+          clearInterval(interval);
+          document.title = document.body.textContent = "Finished";
+        }
+      }, 15);
+    </script></body>`);
+  });
+  const start = Date.now();
+  const snap = await renderMobilePrototypeSnapshot(params);
+  assert.equal(snap.pageTitle, "Finished");
+  assert.ok(Date.now() - start < 12_000, "snapshot waited for a detached session");
+});
+
+test("URL guard: cross-origin iframe requests and navigation fail without losing the parent", browserRequired, async (t) => {
   const { params, received } = await snapshotSite(t, (path, port, res) => {
     if (path === "/") {
-      res.end(`<iframe src="http://localhost:${port}/frame"></iframe>`);
+      res.end(`<title>Parent</title><button id="parent" hidden>Main page</button>
+        <script>onmessage = e => {
+          if (e.data === "frame-ready") document.querySelector("button").hidden = false;
+        }</script>
+        <iframe src="http://localhost:${port}/frame"></iframe>`);
       return;
     }
     res.end(`<body><script>
@@ -1590,54 +1651,93 @@ test("URL guard: cross-origin iframe requests and document navigation", browserR
         img.src = "http://0.0.0.0:${port}/blocked/frame-image";
       });
       const request = fetch("http://0.0.0.0:${port}/blocked/frame-fetch", {mode:"no-cors"}).catch(() => {});
-      Promise.all([image, request]).then(() => location.href = "http://0.0.0.0:${port}/blocked/frame-nav");
+      Promise.all([image, request]).then(() => {
+        parent.postMessage("frame-ready", "*");
+        location.href = "http://0.0.0.0:${port}/blocked/frame-nav";
+      });
     </script></body>`);
   });
-  await assert.rejects(renderMobilePrototypeSnapshot(params), /Blocked URL host: 0\.0\.0\.0/);
+  const snap = await renderMobilePrototypeSnapshot(params);
+  assert.ok(snap.hitBoxes.some((box) => box.selector === "button#parent"));
   assert.ok(received.includes("/frame"));
   assertNoBlockedHits(t, received);
 });
 
-test("URL guard: WebSocket, SharedWorker, ServiceWorker and popup requests", browserRequired, async (t) => {
+test("URL guard: WebSocket connects without changes to the document head", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (_path, port, res) => {
+    res.end(`<head><title>Waiting</title></head><body><script>
+      const ws = new WebSocket("ws://app.localhost:${port}/hmr");
+      ws.onopen = () => {
+        document.title = document.head.innerHTML;
+        document.body.textContent = "Connected";
+      };
+    </script></body>`);
+  });
+  const snap = await renderMobilePrototypeSnapshot(params);
+  assert.ok(received.includes("/hmr"));
+  assert.equal(snap.pageTitle, "<title>Waiting</title>");
+});
+
+test("URL guard: ServiceWorker mocks the API while outbound HTTP remains guarded", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (path, port, res) => {
+    if (path === "/service.js") {
+      res.end(`self.addEventListener("activate", e => e.waitUntil(clients.claim()));
+        self.addEventListener("fetch", e => {
+          if (new URL(e.request.url).pathname !== "/api/data") return;
+          e.respondWith(fetch("http://0.0.0.0:${port}/blocked/service", {mode:"no-cors"})
+            .catch(() => new Response("mocked-by-sw")));
+        });`);
+    } else if (path === "/api/data") {
+      res.end("real-server");
+    } else {
+      res.end(`<body><script>
+        navigator.serviceWorker.oncontrollerchange = async () => {
+          const result = await fetch("/api/data");
+          document.title = document.body.textContent = await result.text();
+        };
+        navigator.serviceWorker.register("/service.js");
+      </script></body>`);
+    }
+  });
+  const snap = await renderMobilePrototypeSnapshot(params);
+  assert.equal(snap.pageTitle, "mocked-by-sw");
+  assertNoBlockedHits(t, received);
+});
+
+test("URL guard: SharedWorker requests and popups stay off the blocked server", browserRequired, async (t) => {
   const { params, received } = await snapshotSite(t, (path, port, res) => {
     const target = `http://0.0.0.0:${port}/blocked`;
     if (path === "/shared.js") {
       res.end(`onconnect = e => {
         fetch("${target}/shared", {mode:"no-cors"}).catch(() => {}).then(() => e.ports[0].postMessage("done"));
       };`);
-    } else if (path === "/service.js") {
-      res.end(`self.addEventListener("install", e => e.waitUntil(
-        fetch("${target}/service", {mode:"no-cors"}).catch(() => {}).then(() => fetch("/installed"))
-      ));`);
-    } else if (path === "/installed") {
-      res.end("ok");
     } else {
-      res.end(`<meta name="viewport" content="width=device-width"><title>Completed</title><div id="links" hidden>
-        <button id="open" onclick="document.title='opened'; window.open('${target}/open')">Open</button>
+      res.end(`<meta name="viewport" content="width=device-width"><div id="links" hidden>
         <a id="blank" target="_blank" href="${target}/blank" onclick="document.title='clicked'">New tab</a>
+        <button id="open" onclick="window.open('${target}/open'); document.title='opened'">Open</button>
       </div><script>
         const shared = new SharedWorker("/shared.js");
-        const message = new Promise(done => shared.port.onmessage = done)
-          .then(() => document.title += " shared");
-        const installed = navigator.serviceWorker.register("/service.js").then(() => navigator.serviceWorker.ready)
-          .then(() => document.title += " service");
-        const denied = new Promise(done => document.addEventListener("securitypolicyviolation", e => {
-          if (e.effectiveDirective === "connect-src" && e.blockedURI.split(":")[0] === "ws") done();
-        })).then(() => document.title += " socket");
-        new WebSocket("ws://0.0.0.0:${port}/blocked/socket");
-        new WebSocket("ws://127.0.0.1:${port}/hmr");
-        Promise.all([message, installed, denied]).then(() => document.getElementById("links").hidden = false);
+        shared.port.onmessage = () => document.getElementById("links").hidden = false;
       </script>`);
     }
   });
   t.after(() => assertNoBlockedHits(t, received));
   const start = await renderMobilePrototypeSnapshot(params);
-  assert.ok(received.includes("/installed"), "service worker finished its request");
-  assert.ok(received.includes("/hmr"), "loopback socket reached the upgrade handler");
-  const opened = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(start, "button#open") });
-  assert.equal(opened.pageTitle, "opened");
-  const clicked = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(opened, "a#blank") });
+  const clicked = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(start, "a#blank") });
   assert.equal(clicked.pageTitle, "clicked");
+  const opened = await renderMobilePrototypeSnapshot({ ...params, ...clickBox(clicked, "button#open") });
+  assert.equal(opened.pageTitle, "opened");
+});
+
+test("URL guard: reject a blocked remote IP on a redirect hop", browserRequired, async (t) => {
+  const { params, received } = await snapshotSite(t, (path, _port, res) => {
+    if (path === "/") res.writeHead(302, { Location: "/landing" }).end();
+    else res.end("<h1>Landing</h1>");
+  });
+  const check = urlGuard.assertAllowedRemoteAddress;
+  t.mock.method(urlGuard, "assertAllowedRemoteAddress", (ip?: string) =>
+    check(ip === "127.0.0.1" && !received.includes("/landing") ? "169.254.169.254" : ip));
+  await assert.rejects(renderMobilePrototypeSnapshot(params), /remote IP: 169\.254\.169\.254/);
 });
 
 test("URL guard: reject a subresource and a redirect after a click", browserRequired, async (t) => {
