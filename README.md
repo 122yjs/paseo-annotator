@@ -80,7 +80,9 @@ See [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md) for upstream attributions
 - **Sandboxed HTML files**: Paseo’s `HtmlFrame` runs the bundled document on web, desktop, iOS and Android with in-memory storage and no external network access by default.
 - **Directory-scoped, symlink-safe asset bundling**: relative CSS and image inlining is restricted to the canonical directory of the HTML file (and its subdirectories), rejecting absolute paths, `..` traversal, and symlink escapes via `realpath`.
 - **Sandboxed URL snapshots**: URL snapshots use the daemon host’s network. A local headless browser always runs with its sandbox enabled, uses a temporary profile, and communicates over `--remote-debugging-pipe` without opening a debugging listener; if a sandboxed launch fails, it stops and surfaces a setup error instead of retrying unsandboxed.
-- **URL validation** in [`shared/annotations.ts`](./shared/annotations.ts) rejects submitted hostnames that match `0.0.0.0`, `::`, `metadata`, or `metadata.google.internal`, or start with `169.254.` or `fe80:`. Open only URLs you trust.
+- **URL requests** must use HTTP(S) for the main page, including redirects and clicks. The [URL guard](./server/url-guard.ts) checks outgoing requests and redirect `Location` headers. Subresources also allow `data:`, `blob:` and `about:`. Loopback and private LAN servers remain accessible.
+- **Blocked destinations** include `metadata` and `metadata.google.internal` (case-insensitive, with or without a trailing dot), `0.0.0.0`, `::`, `169.254.0.0/16`, `fe80::/10` and IPv4-mapped IPv6 forms of blocked addresses. System DNS results are cached briefly. Any blocked answer, lookup failure or timeout stops the request.
+- **Snapshot checks** cover the remote IP on response and the final URL before capture. A failed check closes the session without returning an image. DNS rebinding can still cause a connection before the remote IP is known. Open only URLs you trust.
 
 ## Development
 

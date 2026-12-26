@@ -27,7 +27,11 @@ Requires Paseo 0.20.0 or later on macOS, Linux, or Windows. No accounts, API key
 
 When you open a URL, the plugin starts a local headless browser subprocess. It loads the page and its resources over **the daemon host’s network**, so `localhost` refers to that host. The browser uses a temporary profile, communicates over `--remote-debugging-pipe` with zero listening ports, and always runs with Chromium's sandbox enabled; if a sandboxed launch fails (for example, as `root` or without unprivileged user namespaces on Linux), it stops and reports a setup error instead of retrying unsandboxed. Only open trusted URLs.
 
-For the submitted URL, `shared/annotations.ts` blocks wildcard addresses `0.0.0.0` and `::`, link-local prefixes `169.254.*` and `fe80:*`, and cloud metadata hostnames `metadata` and `metadata.google.internal`, including trailing-dot hostnames and IPv4-mapped IPv6 forms of the blocked IPv4 addresses. This hostname check does not cover DNS results or subsequent redirects.
+The main page must use HTTP or HTTPS, including after a redirect or click. The plugin checks outgoing requests and redirect `Location` headers. Subresources can also use `data:`, `blob:`, and `about:`. Localhost, loopback and private LAN development servers remain accessible.
+
+The plugin blocks `metadata` and `metadata.google.internal` regardless of case or a trailing dot, plus `0.0.0.0`, `::`, `169.254.0.0/16`, `fe80::/10` and IPv4-mapped IPv6 forms of blocked addresses. It caches system DNS results briefly and rejects requests if any address is blocked or the lookup fails or times out.
+
+The plugin checks the remote IP when Chromium reports a response and the final page URL just before each snapshot. If either check fails, it stops loading, closes the session and returns no image. A response arrives after the connection has been made, so these checks cannot prevent every connection caused by DNS rebinding.
 
 ## Capabilities, data access, and limits
 
