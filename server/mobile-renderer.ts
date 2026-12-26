@@ -165,6 +165,7 @@ interface CdpPendingCall {
 }
 
 interface PageSession {
+  targetId: string;
   sessionId: string;
   frameId: string;
   loadedKey: string;
@@ -172,9 +173,10 @@ interface PageSession {
   docHeight: number;
   /** Last Emulation.setDeviceMetricsOverride applied, to skip redundant relayouts. */
   metricsKey: string;
-  urlMode: boolean;
+  urlSessions?: Set<string>;
   navigationChecks: Set<Promise<void>>;
   blocked?: Error;
+  protocolError?: Error;
   stopping?: Promise<void>;
 }
 
@@ -184,8 +186,42 @@ interface PausedRequest {
   resourceType: string;
   frameId: string;
   responseStatusCode?: number;
+  responseStatusText?: string;
   responseErrorReason?: string;
   responseHeaders?: Array<{ name: string; value: string }>;
+}
+
+const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
+const REQUEST_STAGE = { urlPattern: "*", requestStage: "Request" };
+const CONNECT_POLICY = {
+  name: "Content-Security-Policy",
+  value: [
+    "connect-src http: https: data: blob:",
+    "ws://localhost ws://localhost:* ws://127.0.0.1 ws://127.0.0.1:* ws://[::1] ws://[::1]:*",
+    "wss://localhost wss://localhost:* wss://127.0.0.1 wss://127.0.0.1:* wss://[::1] wss://[::1]:*",
+  ].join(" "),
+};
+
+// Chromium can retain a navigation's already-parsed policies when
+// Fetch.continueResponse changes the raw headers. Apply the same policy as
+// soon as the parser creates <head>, without replacing the network response.
+const DOCUMENT_CONNECT_POLICY = `(() => {
+  const apply = () => {
+    if (!document.head) return;
+    observer.disconnect();
+    const meta = document.createElement("meta");
+    meta.httpEquiv = "Content-Security-Policy";
+    meta.content = ${JSON.stringify(CONNECT_POLICY.value)};
+    document.head.prepend(meta);
+  };
+  const observer = new MutationObserver(apply);
+  observer.observe(document, { childList: true, subtree: true });
+  apply();
+})()`;
+
+function isCancelledCdpRequest(err: unknown): boolean {
+  return err instanceof Error &&
+    /Invalid InterceptionId|No resource with given identifier|Target closed|Session with given id not found|No session with given id|No target with given id/i.test(err.message);
 }
 
 export function buildHeadlessBrowserArgs(profileDir: string): string[] {
@@ -311,6 +347,7 @@ class ZeroPortPipeBrowser {
     let buffer = "";
     readStream.setEncoding("utf8");
     readStream.on("data", (chunk: string) => {
+      if (this.proc !== child) return;
       buffer += chunk;
       let nulIdx: number;
       while ((nulIdx = buffer.indexOf("\0")) !== -1) {
@@ -334,7 +371,7 @@ class ZeroPortPipeBrowser {
             } else {
               entry.resolve(msg.result ?? {});
             }
-          } else if (msg.method && msg.params && msg.sessionId) {
+          } else if (msg.method && msg.params) {
             this.onCdpEvent(msg.sessionId, msg.method, msg.params);
           }
         } catch {
@@ -387,13 +424,13 @@ class ZeroPortPipeBrowser {
     const frameId = String(frameTree?.frame?.id ?? "");
 
     this.pageSession = {
+      targetId,
       sessionId,
       frameId,
       loadedKey: "",
       docWidth: 414,
       docHeight: 800,
       metricsKey: "",
-      urlMode: false,
       navigationChecks: new Set(),
     };
     this.touchIdleTimer();
@@ -401,15 +438,51 @@ class ZeroPortPipeBrowser {
   }
 
   private async enableUrlGuard(page: PageSession): Promise<void> {
-    page.urlMode = true;
-    await this.sendCdp("Network.enable", {}, page.sessionId);
-    // A redirect to a local file may never produce a second request event.
+    page.urlSessions = new Set([page.sessionId]);
+    // Install browser-wide interception before any worker script or new frame
+    // can load. A redirect to a file may never produce a second request event.
     await this.sendCdp("Fetch.enable", {
-      patterns: [
-        { urlPattern: "*", requestStage: "Request" },
-        { urlPattern: "*", requestStage: "Response" },
-      ],
-    }, page.sessionId);
+      patterns: [REQUEST_STAGE, { urlPattern: "*", requestStage: "Response" }],
+    });
+    await this.sendCdp("Target.setAutoAttach", {
+      ...AUTO_ATTACH,
+      filter: [{ type: "page" }, { type: "shared_worker" }, { type: "service_worker" }],
+    });
+    await this.guardSession(page.sessionId, "page");
+  }
+
+  private async guardSession(sessionId: string, type: string): Promise<void> {
+    // Dedicated workers use their creator's loader and have no Fetch domain.
+    // Only the browser-level interceptor modifies response headers.
+    const setup = [
+      this.sendCdp("Network.enable", {}, sessionId),
+      this.sendCdp("Network.setBypassServiceWorker", { bypass: true }, sessionId),
+      this.sendCdp("Target.setAutoAttach", {
+        ...AUTO_ATTACH,
+        filter: [{ type: "iframe" }, { type: "worker" }],
+      }, sessionId),
+    ];
+    if (type !== "worker") {
+      setup.push(this.sendCdp("Fetch.enable", { patterns: [REQUEST_STAGE] }, sessionId));
+    }
+    if (type === "page" || type === "iframe") {
+      setup.push(this.sendCdp("Page.addScriptToEvaluateOnNewDocument", {
+        source: DOCUMENT_CONNECT_POLICY,
+        worldName: "paseo-url-guard",
+      }, sessionId));
+      // Synchronous window.open can hold the opener's renderer while the
+      // popup waits for the debugger. Do not create that window at all.
+      setup.push(this.sendCdp("Page.addScriptToEvaluateOnNewDocument", {
+        source: `(() => {
+          const open = window.open;
+          window.open = function(url, target, features) {
+            return /^_(self|parent|top)$/i.test(target)
+              ? open.call(this, url, target, features) : null;
+          };
+        })()`,
+      }, sessionId));
+    }
+    await Promise.all(setup);
   }
 
   private stopPage(page: PageSession): Promise<void> {
@@ -422,61 +495,114 @@ class ZeroPortPipeBrowser {
   }
 
   private onCdpEvent(
-    sessionId: string,
+    sessionId: string | undefined,
     method: string,
     params: Record<string, unknown>,
   ): void {
     const page = this.pageSession;
-    if (!page?.urlMode || page.sessionId !== sessionId) return;
-    if (method === "Fetch.requestPaused") {
-      const event = params as unknown as PausedRequest;
-      const main = event.resourceType === "Document" && event.frameId === page.frameId;
-      const check = this.handlePausedRequest(page, event, main);
-      if (main) {
-        page.navigationChecks.add(check);
-        void check.then(() => page.navigationChecks.delete(check));
+    if (!page?.urlSessions || (sessionId && !page.urlSessions.has(sessionId))) return;
+
+    let task: Promise<unknown>;
+    if (method === "Target.attachedToTarget") {
+      const { targetId, type } = params.targetInfo as { targetId: string; type: string };
+      // The initial page already has a manually attached session.
+      if (targetId === page.targetId) return;
+      const childId = params.sessionId as string;
+      if (type === "page") {
+        task = this.sendCdp("Target.closeTarget", { targetId });
+      } else {
+        page.urlSessions.add(childId);
+        task = this.guardSession(childId, type).then(async () => {
+          if (this.pageSession === page && page.urlSessions?.has(childId)) {
+            await this.sendCdp("Runtime.runIfWaitingForDebugger", {}, childId);
+          }
+        });
       }
-    } else if (method === "Network.responseReceived") {
-      const response = params.response as { remoteIPAddress?: string };
+    } else if (method === "Target.detachedFromTarget") {
+      page.urlSessions.delete(params.sessionId as string);
+      return;
+    } else if (method === "Fetch.requestPaused") {
+      task = this.handlePausedRequest(page, sessionId, params as unknown as PausedRequest);
+    } else if (method === "Network.responseReceived" || method === "Network.requestWillBeSent") {
+      const response = (
+        method === "Network.responseReceived" ? params.response : params.redirectResponse
+      ) as { remoteIPAddress?: string } | undefined;
       try {
-        assertAllowedRemoteAddress(response.remoteIPAddress);
+        if (response) assertAllowedRemoteAddress(response.remoteIPAddress);
       } catch (err) {
         page.blocked ??= err as Error;
         void this.stopPage(page);
       }
+      return;
+    } else {
+      return;
+    }
+
+    const check = task.then(() => {}, (err) => {
+      if (this.pageSession !== page || isCancelledCdpRequest(err)) return;
+      page.protocolError ??= err;
+      if (method === "Fetch.requestPaused") {
+        void this.sendCdp("Fetch.failRequest", {
+          requestId: params.requestId,
+          errorReason: "BlockedByClient",
+        }, sessionId).catch(() => {});
+      }
+      return this.stopPage(page);
+    });
+    if (method === "Target.attachedToTarget" || params.resourceType === "Document") {
+      page.navigationChecks.add(check);
+      void check.then(() => page.navigationChecks.delete(check));
     }
   }
 
   private async handlePausedRequest(
     page: PageSession,
+    sessionId: string | undefined,
     event: PausedRequest,
-    main: boolean,
   ): Promise<void> {
+    const { requestId, resourceType, responseStatusCode, responseHeaders } = event;
+    const document = resourceType === "Document";
+    const main = document && event.frameId === page.frameId;
+    const redirect = [301, 302, 303, 307, 308].includes(responseStatusCode ?? 0);
     try {
       if (page.blocked) throw page.blocked;
-      if (event.responseStatusCode === undefined && !event.responseErrorReason) {
+      if (responseStatusCode === undefined && !event.responseErrorReason) {
         await assertAllowedUrl(event.request.url, main);
-      } else if ([301, 302, 303, 307, 308].includes(event.responseStatusCode ?? 0)) {
-        const location = event.responseHeaders?.find(
-          (header) => header.name.toLowerCase() === "location",
-        );
+      } else if (redirect) {
+        const location = responseHeaders?.find((h) => h.name.toLowerCase() === "location");
         if (location) {
           await assertAllowedUrl(new URL(location.value, event.request.url).href, main);
         }
       }
-      if (this.pageSession !== page) return;
-      await this.sendCdp("Fetch.continueRequest", { requestId: event.requestId }, page.sessionId);
     } catch (err) {
       if (this.pageSession !== page) return;
-      if (main) {
+      if (document) {
         const reason = err instanceof Error ? err.message : String(err);
         page.blocked ??= new Error(`URL navigation failed: ${reason}`);
       }
       await this.sendCdp("Fetch.failRequest", {
-        requestId: event.requestId,
+        requestId,
         errorReason: "BlockedByClient",
-      }, page.sessionId).catch(() => {});
-      if (main) await this.stopPage(page);
+      }, sessionId).catch(() => {});
+      if (document) await this.stopPage(page);
+      return;
+    }
+
+    // A superseded navigation can invalidate its interception ID at any time.
+    // Keep CDP command errors separate from the policy decisions above.
+    if (this.pageSession !== page || (sessionId && !page.urlSessions?.has(sessionId))) return;
+    if (
+      !redirect && responseStatusCode && responseHeaders &&
+      (document || resourceType === "Script" || resourceType === "Other")
+    ) {
+      await this.sendCdp("Fetch.continueResponse", {
+        requestId,
+        responseCode: responseStatusCode,
+        responsePhrase: event.responseStatusText,
+        responseHeaders: [...responseHeaders, CONNECT_POLICY],
+      }, sessionId);
+    } else {
+      await this.sendCdp("Fetch.continueRequest", { requestId }, sessionId);
     }
   }
 
@@ -552,6 +678,7 @@ class ZeroPortPipeBrowser {
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 120));
       if (page.blocked) throw page.blocked;
+      if (page.protocolError) throw page.protocolError;
       const res = await this.sendCdp(
         "Runtime.evaluate",
         {
@@ -644,7 +771,7 @@ class ZeroPortPipeBrowser {
         });
 
         if (params.sourceKind === "url") {
-          if (!page.urlMode) await this.enableUrlGuard(page);
+          if (!page.urlSessions) await this.enableUrlGuard(page);
           const navRes = await this.sendCdp(
             "Page.navigate",
             { url: params.resolvedPath },
@@ -859,9 +986,10 @@ class ZeroPortPipeBrowser {
       }
 
       // A click can start a navigation whose DNS check outlasts the tap delay.
-      if (page.urlMode) {
+      if (page.urlSessions) {
         await Promise.all(page.navigationChecks);
         if (page.blocked) throw page.blocked;
+        if (page.protocolError) throw page.protocolError;
       }
 
       // Extract exact DOM HitBoxes + currently visible [data-screen] names
@@ -977,7 +1105,10 @@ class ZeroPortPipeBrowser {
       const activeScreens = evalVal.activeScreens ?? [];
       const pageTitle = evalVal.pageTitle ?? "";
 
-      if (page.urlMode) await assertAllowedFinalUrl(evalVal.href);
+      // Chromium renders its own error page when a link fails to connect.
+      if (page.urlSessions && !evalVal.href?.startsWith("chrome-error:")) {
+        await assertAllowedFinalUrl(evalVal.href);
+      }
       const shotRes = await this.sendCdp(
         "Page.captureScreenshot",
         {
@@ -1015,18 +1146,19 @@ class ZeroPortPipeBrowser {
         await assertAllowedUrl(params.resolvedPath);
       }
       // Never leave a live URL document running with interception disabled.
-      if (params.sourceKind === "file" && this.pageSession?.urlMode) this.dispose();
+      if (params.sourceKind === "file" && this.pageSession?.urlSessions) this.dispose();
       const page = await this.ensureStarted();
       try {
         const snapshot = await render(page, needsReload);
-        if (page.urlMode) {
+        if (page.urlSessions) {
           await Promise.all(page.navigationChecks);
           if (page.blocked) throw page.blocked;
+          if (page.protocolError) throw page.protocolError;
         }
         return snapshot;
       } catch (err) {
         if (params.sourceKind === "url") await this.stopPage(page);
-        throw page.blocked ?? err;
+        throw page.blocked ?? page.protocolError ?? err;
       }
     });
   }
