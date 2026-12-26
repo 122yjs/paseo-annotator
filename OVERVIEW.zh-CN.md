@@ -25,15 +25,17 @@
 
 ## 网址快照与网络访问
 
-打开网址时，插件在守护进程主机上启动本地无头浏览器子进程，通过**该主机的网络**访问页面和相关资源。`localhost` 指该主机。浏览器使用临时配置目录，通过 `--remote-debugging-pipe` 通信，不开启监听端口，并始终在启用沙箱的情况下运行；如果沙箱启动失败（例如在 Linux 上以 root 运行或未启用非特权 user namespace），插件会立即停止并显示环境配置错误，绝不会关闭沙箱重试。请只打开可信网址。
+打开网址时，插件在守护进程主机上启动本地无头浏览器子进程，通过**该主机的网络**访问页面和相关资源。`localhost` 指该主机。浏览器使用临时配置目录，通过 `--remote-debugging-pipe` 通信，不开启监听端口，并始终在启用沙箱的情况下运行；如果沙箱启动失败（例如在 Linux 上以 root 运行或未启用非特权 user namespace），插件会立即停止并显示环境配置错误，绝不会关闭沙箱重试。
 
-主页面仅允许 HTTP(S)，包括点击跳转和重定向。插件会检查发出的请求和重定向响应中的 `Location` 头。子资源还可使用 `data:`、`blob:` 和 `about:`。仍可访问回环地址和私有局域网的 HTTP(S) 开发服务器。
+插件会检查初始网址的协议和主机名。主页面仅允许 HTTP(S)，包括点击跳转和重定向。插件通过 Chrome DevTools 协议（CDP）检查 HTTP(S) 请求及重定向响应中的 `Location` 头，范围包括页面、子资源、跨源 iframe，以及专用 Worker、SharedWorker 和 Service Worker 发出的请求。子资源还可使用 `data:`、`blob:` 和 `about:`。仍可访问回环地址和私有局域网的 HTTP(S) 开发服务器。
 
-插件会拦截 `metadata` 和 `metadata.google.internal`（不区分大小写，也包括末尾带点的形式）、`0.0.0.0/8`、`169.254.0.0/16`、`::`、`fe80::/10`、`fd00:ec2::254`，以及受限 IPv4 地址对应的 IPv4 映射 IPv6 和 NAT64（`64:ff9b::/96`）地址。系统 DNS 结果会短暂缓存。任一地址受限或查询失败、超时，插件都会拒绝该请求。
+插件会拦截 `metadata` 和 `metadata.google.internal`（不区分大小写，也包括末尾带点的形式）、`0.0.0.0/8`、`169.254.0.0/16`、`::`、`fe80::/10`、`fd00:ec2::254`，以及受限 IPv4 地址对应的 IPv4 映射 IPv6 和 NAT64（`64:ff9b::/96`）地址。系统 DNS 结果会短暂缓存。任一地址受限或查询无结果、失败、超时，插件都会拒绝该请求。
 
-检查范围包括跨源 iframe、专用 Worker、SharedWorker 和 Service Worker。Chromium 加载页面时会绕过 Service Worker。插件会拦截 `window.open` 弹窗并关闭新标签页。插件保留网站原有的 CSP，在响应头和 HTML 文档中追加 `connect-src` 策略，将 WebSocket 限制在回环地址。
+受限的 iframe 和子资源请求会被单独拦截。插件阻止 `window.open` 创建新窗口，保留已有框架内的跳转，并关闭新弹窗。插件不会改写响应头或文档的 `head`，也不会绕过 Service Worker。
 
-主页面或 iframe 跳转受阻、响应 IP（含重定向各跳）受限或截图前的最终网址不安全时，插件会结束会话，不返回快照。其他受限请求会被单独拦截。Chromium 报告远端 IP 时，DNS 重绑定可能已导致连接建立。HTTP 拦截不覆盖 WebRTC 等 UDP 流量。
+主页面跳转受阻、截图前的最终网址不安全，或任一响应（包括重定向各跳）的 `remoteIPAddress` 受限时，插件会结束会话，不返回快照。
+
+CDP 的 HTTP 拦截不覆盖 WebSocket（`ws:` 和 `wss:`）、WebRTC 或 UDP 流量。Chromium 报告远端 IP 时，DNS 重绑定可能已导致连接建立。请只打开可信网址。
 
 ## 能力、数据访问与局限
 
