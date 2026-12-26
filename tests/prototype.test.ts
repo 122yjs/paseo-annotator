@@ -1531,27 +1531,37 @@ const browserRequired = {
   skip: !discoverHeadlessBrowserBinary() && "No local headless browser installed",
 };
 
-async function screenAnnotations(t: TestContext, innerHtml: string) {
+async function screenAnnotations(t: TestContext, bodyHtml: string, mode: "pin" | "both" = "both") {
   const root = mkdtempSync(join(tmpdir(), "html-proto-screens-"));
   t.after(() => {
     disposeMobileRenderer();
     rmSync(root, { recursive: true, force: true });
   });
   const resolvedPath = join(root, "screens.html");
-  const html = `<!doctype html><html><head><style>
+  const html = `<!doctype html><html><head><title>본문</title><style>
     * { box-sizing: border-box }
+    body { margin:0 }
     #app { position:absolute; left:20px; top:40px; width:400px; height:400px; overflow:hidden }
     .split { position:absolute; left:80px; top:60px; width:240px; height:200px }
     #detail { position:absolute; left:240px; top:280px; width:100px; height:100px }
   </style></head><body>
-    <main id="app" data-screen="작업 지도">${innerHtml}</main>
+    ${bodyHtml}
     <script>
       const detail = document.getElementById("detail");
+      const tab = document.getElementById("tab");
+      const namedPart = document.querySelector("[data-part]");
+      const withBox = ${mode === "both"};
       const pins = [];
-      function sync(mode, pins = []) {
+      function sync(mode, pins = [], activePinId = null) {
         dispatchEvent(new MessageEvent("message", { data: {
-          source: "paseo-proto-host", token: "screens", type: "sync-state", mode, pins
+          source: "paseo-proto-host", token: "screens", type: "sync-state", mode, pins, activePinId
         }}));
+      }
+      function report(value) {
+        const row = document.createElement("div");
+        row.className = "result";
+        row.dataset.part = row.textContent = value;
+        document.body.appendChild(row);
       }
       function point(type, clientX, clientY) {
         document.elementFromPoint(clientX, clientY).dispatchEvent(
@@ -1562,10 +1572,12 @@ async function screenAnnotations(t: TestContext, innerHtml: string) {
         if (data.type === "ready") {
           sync("pin");
           point("click", 140, 140);
-          sync("box");
-          point("pointerdown", 180, 160);
-          point("pointermove", 260, 220);
-          point("pointerup", 260, 220);
+          if (withBox) {
+            sync("box");
+            point("pointerdown", 180, 160);
+            point("pointermove", 260, 220);
+            point("pointerup", 260, 220);
+          }
           if (detail) {
             sync("pin");
             point("click", 280, 360);
@@ -1573,8 +1585,8 @@ async function screenAnnotations(t: TestContext, innerHtml: string) {
         }
         if (data.type !== "add-pin") return;
         pins.push({ id: String(pins.length + 1), ...data.draft });
-        if (pins.length !== (detail ? 3 : 2)) return;
-        sync("box", pins);
+        if (pins.length !== (detail ? 3 : withBox ? 2 : 1)) return;
+        sync(withBox ? "box" : "pin", pins, tab ? pins[0].id : null);
         // Expose the stored percentages and the rendered anchors through the snapshot.
         document.querySelectorAll(".__paseo-pin-badge, .__paseo-box-overlay").forEach((el, i) => {
           const p = pins[i];
@@ -1584,16 +1596,23 @@ async function screenAnnotations(t: TestContext, innerHtml: string) {
             stored.push(p.wPct, p.hPct);
             rendered.push(el.offsetWidth, el.offsetHeight);
           }
-          el.dataset.part = [...stored, ...rendered].join("|");
+          const result = [...stored, ...rendered];
+          if (namedPart) result.push(p.part);
+          report(result.join("|"));
         });
+        if (tab) {
+          tab.remove();
+          sync("box", pins, pins[0].id);
+          report("badge|" + getComputedStyle(document.querySelector(".__paseo-pin-badge")).display);
+        }
       });
     </script>
   </body></html>`;
   writeFileSync(resolvedPath, instrumentHtmlForWebAnnotator(html, "screens"));
   const snap = await renderMobilePrototypeSnapshot({
-    resolvedPath, viewportWidth: 480, cleanChrome: false, resetSession: true,
+    resolvedPath, viewportWidth: 500, viewportHeight: 500, cleanChrome: false, resetSession: true,
   });
-  return snap.hitBoxes.map((b) => b.part).filter((part) => /^(pin|box)\|/.test(part));
+  return snap.hitBoxes.filter((b) => b.selector === "div.result").map((b) => b.part);
 }
 
 const expectedScreenAnnotations = [
@@ -1601,10 +1620,12 @@ const expectedScreenAnnotations = [
   "box|작업 지도|40|30|20|15|180|160|80|60",
 ];
 
-test("uses the visible parent screen coordinates for display-contents pins and boxes", browserRequired, async (t) => {
+test("uses the visible parent coordinates for same-name display: contents pins and boxes", browserRequired, async (t) => {
   const actual = await screenAnnotations(
     t,
-    '<div data-screen="내용" style="display:contents"><section class="split"></section></div>',
+    `<main id="app" data-screen="작업 지도">
+      <div data-screen="작업 지도" style="display:contents"><section class="split"></section></div>
+    </main>`,
   );
   assert.deepEqual(actual, expectedScreenAnnotations);
 });
@@ -1612,12 +1633,62 @@ test("uses the visible parent screen coordinates for display-contents pins and b
 test("uses one coordinate system for duplicate screen names and preserves a distinct nested screen", browserRequired, async (t) => {
   const actual = await screenAnnotations(
     t,
-    '<section class="split" data-screen="작업 지도"></section><aside id="detail" data-screen="작업 상세"></aside>',
+    `<main id="app" data-screen="작업 지도">
+      <section class="split" data-screen="작업 지도"></section>
+      <aside id="detail" data-screen="작업 상세"></aside>
+    </main>`,
   );
   assert.deepEqual(actual, [
     ...expectedScreenAnnotations,
     "pin|작업 상세|20|40|280|360",
   ]);
+});
+
+test("keeps pins, boxes and part labels in the section beside a same-name button", browserRequired, async (t) => {
+  const actual = await screenAnnotations(
+    t,
+    `<main id="app">
+      <button data-screen="설정" style="width:80px;height:32px">설정</button>
+      <section data-screen="설정" class="split" style="width:200px">
+        <div data-part="계정" style="height:100%"></div>
+      </section>
+    </main>`,
+  );
+  assert.deepEqual(actual, [
+    "pin|설정|20|20|140|140|계정",
+    "box|설정|40|30|40|30|180|160|80|60|계정",
+  ]);
+});
+
+test("uses the child bounds of a distinct display: contents tab and hides its pin on removal", browserRequired, async (t) => {
+  const actual = await screenAnnotations(
+    t,
+    `<main id="app" data-screen="확인 필요">
+      <div id="tab" data-screen="정리 제안" style="display:contents">
+        <section class="split" style="width:100px"></section>
+        <section class="split" style="left:180px;width:100px"></section>
+      </div>
+    </main>`,
+  );
+  assert.deepEqual(actual, [
+    "pin|정리 제안|20|20|140|140",
+    "box|정리 제안|40|30|40|30|180|160|80|60",
+    "badge|none",
+  ]);
+});
+
+test("keeps body clicks outside the only labeled header", browserRequired, async (t) => {
+  const actual = await screenAnnotations(
+    t,
+    '<header data-screen="헤더" style="height:60px"></header><main style="height:300px"></main>',
+    "pin",
+  );
+  assert.deepEqual(actual, ["pin|본문|28|28|140|140"]);
+});
+
+test("renders a pin on a visible screen with an empty name", browserRequired, async (t) => {
+  const actual = await screenAnnotations(t, '<main id="app" data-screen=""></main>', "pin");
+  assert.deepEqual(actual, ["pin|Screen|30|25|140|140"]);
 });
 
 async function snapshotSite(
