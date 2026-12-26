@@ -1531,6 +1531,95 @@ const browserRequired = {
   skip: !discoverHeadlessBrowserBinary() && "No local headless browser installed",
 };
 
+async function screenAnnotations(t: TestContext, innerHtml: string) {
+  const root = mkdtempSync(join(tmpdir(), "html-proto-screens-"));
+  t.after(() => {
+    disposeMobileRenderer();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const resolvedPath = join(root, "screens.html");
+  const html = `<!doctype html><html><head><style>
+    * { box-sizing: border-box }
+    #app { position:absolute; left:20px; top:40px; width:400px; height:400px; overflow:hidden }
+    .split { position:absolute; left:80px; top:60px; width:240px; height:200px }
+    #detail { position:absolute; left:240px; top:280px; width:100px; height:100px }
+  </style></head><body>
+    <main id="app" data-screen="작업 지도">${innerHtml}</main>
+    <script>
+      const detail = document.getElementById("detail");
+      const pins = [];
+      function sync(mode, pins = []) {
+        dispatchEvent(new MessageEvent("message", { data: {
+          source: "paseo-proto-host", token: "screens", type: "sync-state", mode, pins
+        }}));
+      }
+      function point(type, clientX, clientY) {
+        document.elementFromPoint(clientX, clientY).dispatchEvent(
+          new PointerEvent(type, { bubbles: true, clientX, clientY })
+        );
+      }
+      addEventListener("message", ({ data }) => {
+        if (data.type === "ready") {
+          sync("pin");
+          point("click", 140, 140);
+          sync("box");
+          point("pointerdown", 180, 160);
+          point("pointermove", 260, 220);
+          point("pointerup", 260, 220);
+          if (detail) {
+            sync("pin");
+            point("click", 280, 360);
+          }
+        }
+        if (data.type !== "add-pin") return;
+        pins.push({ id: String(pins.length + 1), ...data.draft });
+        if (pins.length !== (detail ? 3 : 2)) return;
+        sync("box", pins);
+        // Expose the stored percentages and the rendered anchors through the snapshot.
+        document.querySelectorAll(".__paseo-pin-badge, .__paseo-box-overlay").forEach((el, i) => {
+          const p = pins[i];
+          const stored = [p.kind, p.screen, p.xPct, p.yPct];
+          const rendered = [el.offsetLeft, el.offsetTop];
+          if (p.kind === "box") {
+            stored.push(p.wPct, p.hPct);
+            rendered.push(el.offsetWidth, el.offsetHeight);
+          }
+          el.dataset.part = [...stored, ...rendered].join("|");
+        });
+      });
+    </script>
+  </body></html>`;
+  writeFileSync(resolvedPath, instrumentHtmlForWebAnnotator(html, "screens"));
+  const snap = await renderMobilePrototypeSnapshot({
+    resolvedPath, viewportWidth: 480, cleanChrome: false, resetSession: true,
+  });
+  return snap.hitBoxes.map((b) => b.part).filter((part) => /^(pin|box)\|/.test(part));
+}
+
+const expectedScreenAnnotations = [
+  "pin|작업 지도|30|25|140|140",
+  "box|작업 지도|40|30|20|15|180|160|80|60",
+];
+
+test("uses the visible parent screen coordinates for display-contents pins and boxes", browserRequired, async (t) => {
+  const actual = await screenAnnotations(
+    t,
+    '<div data-screen="내용" style="display:contents"><section class="split"></section></div>',
+  );
+  assert.deepEqual(actual, expectedScreenAnnotations);
+});
+
+test("uses one coordinate system for duplicate screen names and preserves a distinct nested screen", browserRequired, async (t) => {
+  const actual = await screenAnnotations(
+    t,
+    '<section class="split" data-screen="작업 지도"></section><aside id="detail" data-screen="작업 상세"></aside>',
+  );
+  assert.deepEqual(actual, [
+    ...expectedScreenAnnotations,
+    "pin|작업 상세|20|40|280|360",
+  ]);
+});
+
 async function snapshotSite(
   t: TestContext,
   respond: (path: string, port: number, res: ServerResponse) => void,
